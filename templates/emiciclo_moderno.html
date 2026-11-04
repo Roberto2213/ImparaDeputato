@@ -223,7 +223,7 @@
 
         async function loadData() {
             try {
-                const response = await fetch('/static/seggi.json');
+                const response = await fetch('/static/seggi.json?t=' + Date.now());
                 if (!response.ok) throw new Error("HTTP Error");
                 allSeatsData = await response.json();
                 
