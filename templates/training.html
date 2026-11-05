@@ -4,29 +4,98 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Modalità Allenamento</title>
-
     <link rel="manifest" href="/static/manifest.json">
     <meta name="theme-color" content="#6366f1">
-
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">
-    
     <link rel="stylesheet" href="/static/training_styles.css">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Deputati">
     <link rel="apple-touch-icon" href="/static/icons/icon-192x192.png">
+    <style>
+        /* Stili dedicati per GodMode nella sezione Cerca Deputato */
+        .godmode-active-banner {
+            background: linear-gradient(90deg, #10b981, #059669);
+            color: #fff;
+            padding: 10px 16px;
+            border-radius: 8px;
+            margin-bottom: 16px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-weight: 700;
+            font-size: 0.9rem;
+            box-shadow: 0 4px 12px rgba(16, 185, 129, 0.25);
+        }
+        .search-result-item {
+            position: relative;
+        }
+        .gm-badge-edit {
+            margin-left: auto;
+            background: #6366f1;
+            color: #fff;
+            font-size: 0.75rem;
+            font-weight: 700;
+            padding: 4px 10px;
+            border-radius: 999px;
+            white-space: nowrap;
+        }
+        #modal-godmode-editor {
+            margin-top: 18px;
+            padding-top: 16px;
+            border-top: 2px dashed rgba(99, 102, 241, 0.4);
+            text-align: left;
+            width: 100%;
+        }
+        .gm-form-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+            margin-top: 10px;
+        }
+        .gm-form-grid .full-width {
+            grid-column: 1 / -1;
+        }
+        .gm-form-grid label {
+            display: block;
+            font-size: 0.78rem;
+            font-weight: 700;
+            margin-bottom: 4px;
+            opacity: 0.9;
+        }
+        .gm-form-grid input[type="text"],
+        .gm-form-grid input[type="url"],
+        .gm-form-grid select,
+        .gm-form-grid textarea {
+            width: 100%;
+            padding: 8px 10px;
+            border-radius: 6px;
+            border: 1px solid rgba(148, 163, 184, 0.4);
+            background: rgba(15, 23, 42, 0.08);
+            color: inherit;
+            font-family: inherit;
+            font-size: 0.88rem;
+            box-sizing: border-box;
+        }
+        [data-theme="dark"] .gm-form-grid input[type="text"],
+        [data-theme="dark"] .gm-form-grid input[type="url"],
+        [data-theme="dark"] .gm-form-grid select,
+        [data-theme="dark"] .gm-form-grid textarea {
+            background: rgba(15, 23, 42, 0.6);
+            border-color: #475569;
+            color: #f8fafc;
+        }
+    </style>
 </head>
 <body>
     <div class="container">
-        <button class="theme-toggle" id="theme-toggle" aria-label="Toggle theme">
-            🌙
-        </button>
+        <button class="theme-toggle" id="theme-toggle" aria-label="Toggle theme">🌙</button>
 
         <div id="setup-screen">
             <h1>Allenamento Deputati</h1>
-            
+
             <div class="form-group">
                 <label for="game-mode-select">Scegli la Modalità di Gioco</label>
                 <div class="custom-select">
@@ -38,7 +107,7 @@
                     </select>
                 </div>
             </div>
-            
+
             <div class="form-group">
                 <label for="deputy-source-select">Fonte Deputati</label>
                 <div class="custom-select">
@@ -53,7 +122,7 @@
                 <button class="btn-secondary-full" id="open-selection-modal-btn">Seleziona Deputati...</button>
                 <p id="selected-count-info" class="info-text">0 deputati selezionati</p>
             </div>
-            
+
             <div class="form-group" id="group-select-container">
                 <label for="group-select">Scegli un Gruppo Parlamentare</label>
                 <div class="custom-select">
@@ -67,16 +136,17 @@
                     <select id="committee-select"></select>
                 </div>
             </div>
+
             <div class="form-group" id="rounds-input-container">
                 <label for="rounds-input">Numero di Deputati da Indovinare</label>
                 <input type="number" id="rounds-input" value="10" min="1" max="100">
             </div>
-            
+
             <div class="setup-actions">
                 <button class="btn-primary" id="start-btn">Inizia Allenamento</button>
                 <button class="btn-secondary-full" id="search-btn">Cerca un Deputato</button>
             </div>
-            
+
             <p id="deputy-count-info" class="info-text"></p>
         </div>
 
@@ -91,11 +161,10 @@
             <div id="image-container">
                 <img id="deputy-image" src="" alt="Foto del deputato">
             </div>
-            <div id="answers-container">
-            </div>
+            <div id="answers-container"></div>
             <div id="feedback-text" class="feedback-text"></div>
         </div>
-        
+
         <div id="manual-game-screen" class="hidden">
             <div id="manual-game-header" class="game-header">
                 <div>
@@ -104,17 +173,16 @@
                 </div>
                 <button id="manual-quit-btn" class="btn-secondary">Esci</button>
             </div>
-            
+
             <div class="manual-layout-grid">
                 <div id="manual-image-container">
                     <img id="manual-deputy-image" src="" alt="Foto del deputato">
                 </div>
                 <div class="manual-controls">
                     <div id="manual-inputs-container">
-                         <input type="text" id="lastname-input" placeholder="Inserisci il cognome...">
-                         <div class="custom-select" id="group-guess-wrapper">
-                            <select id="group-guess-select">
-                            </select>
+                        <input type="text" id="lastname-input" placeholder="Inserisci il cognome...">
+                        <div class="custom-select" id="group-guess-wrapper">
+                            <select id="group-guess-select"></select>
                         </div>
                     </div>
                     <div id="hints-container">
@@ -127,7 +195,7 @@
                 </div>
             </div>
         </div>
-        
+
         <div id="seat-game-screen" class="hidden">
             <div id="seat-game-header" class="game-header">
                 <div>
@@ -136,21 +204,21 @@
                 </div>
                 <button id="seat-quit-btn" class="btn-secondary">Esci</button>
             </div>
-            
+
             <div class="manual-layout-grid">
                 <div id="seat-image-container">
                     <img id="seat-deputy-image" src="" alt="Foto del deputato">
                 </div>
                 <div class="seat-controls">
                     <div id="seat-inputs-container">
-                         <input type="number" id="seat-input" placeholder="Inserisci il numero seggio..." min="1" max="661">
+                        <input type="number" id="seat-input" placeholder="Inserisci il numero seggio..." min="1" max="661">
                     </div>
                     <button class="btn-primary" id="submit-seat-answer-btn" style="margin-top: 20px;">Conferma Seggio</button>
                     <div id="seat-feedback-text" class="feedback-text"></div>
                 </div>
             </div>
         </div>
-        
+
         <div id="click-seat-game-screen" class="hidden">
             <div id="click-seat-game-header" class="game-header">
                 <div>
@@ -159,26 +227,21 @@
                 </div>
                 <button id="click-seat-quit-btn" class="btn-secondary">Esci</button>
             </div>
-            
+
             <h2 id="click-seat-question-text" style="text-align: center; margin-bottom: 20px; font-size: 1.8rem;"></h2>
-            
             <iframe id="quiz-emiciclo-iframe" src="about:blank" title="Mappa Emiciclo Quiz"></iframe>
-            
             <div id="click-seat-feedback-text" class="feedback-text"></div>
         </div>
-
 
         <div id="end-screen" class="hidden">
             <h1>Sessione Terminata!</h1>
             <p id="final-score-text">Punteggio Finale: 8 / 10</p>
-            
             <h3>Riepilogo Sessione</h3>
-            <div id="results-summary-container">
-            </div>
-            
+            <div id="results-summary-container"></div>
             <button class="btn-primary" id="restart-btn">Allenati Ancora</button>
         </div>
-        
+
+        <!-- SEZIONE CERCA DEPUTATO (Con supporto diretto GodMode) -->
         <div id="search-screen" class="hidden">
             <div id="search-header">
                 <h2>Cerca Deputato</h2>
@@ -187,7 +250,13 @@
                     <button id="search-back-btn" class="btn-secondary">Indietro</button>
                 </div>
             </div>
-            
+
+            <!-- Banner visibile quando si è in GOD MODE dentro Cerca Deputato -->
+            <div id="search-godmode-banner" class="godmode-active-banner hidden">
+                <span>⚡ GOD MODE ATTIVA: Clicca su qualsiasi deputato qui sotto per modificarne tutti gli attributi.</span>
+                <button type="button" id="search-gm-logout-btn" class="btn-secondary" style="background: rgba(0,0,0,0.25); color: #fff; border: 1px solid rgba(255,255,255,0.4); padding: 4px 10px; font-size: 0.8rem;">Esci da GodMode</button>
+            </div>
+
             <div id="search-filters">
                 <div class="form-group">
                     <label for="search-cognome-input">Cognome</label>
@@ -216,11 +285,10 @@
                     </label>
                 </div>
             </div>
-            
-            <div id="search-results-container">
-            </div>
+
+            <div id="search-results-container"></div>
         </div>
-        
+
         <div id="selection-screen" class="hidden">
             <div id="selection-header">
                 <h2>Seleziona Deputati</h2>
@@ -231,7 +299,7 @@
                     <button id="selection-done-btn" class="btn-secondary">Conferma</button>
                 </div>
             </div>
-            
+
             <div id="selection-filters">
                 <div class="form-group">
                     <label for="select-cognome-input">Cognome</label>
@@ -260,12 +328,11 @@
                     </label>
                 </div>
             </div>
-            
-            <div id="selection-results-container">
-            </div>
+
+            <div id="selection-results-container"></div>
         </div>
 
-        <!-- INIZIO SEZIONE ADMIN: AGGIORNAMENTO DATABASE (Visibile solo in GodMode) -->
+        <!-- SEZIONE ADMIN: AGGIORNAMENTO DATABASE (Visibile solo in GodMode) -->
         <div id="admin-panel" class="form-group hidden" style="margin-top: 2rem; padding: 1.5rem; border: 1px solid var(--border-color, #e2e8f0); border-radius: 0.5rem; background-color: var(--surface-color, rgba(99, 102, 241, 0.05));">
             <h3>Aggiornamento Database Montecitorio</h3>
             <div class="instructions" style="font-size: 0.9rem; margin-bottom: 1rem;">
@@ -273,12 +340,11 @@
                 <ol style="padding-left: 1.5rem;">
                     <li><strong>Anagrafica Deputati (JSON via SPARQL):</strong> Vai sull'<a href="http://dati.camera.it/sparql" target="_blank" rel="noopener noreferrer">Endpoint SPARQL della Camera</a>. Copia e incolla la seguente query, esegui la ricerca e salva il risultato in formato JSON:
                         <div style="position: relative; margin: 10px 0;">
-                   <textarea id="sparql-query" readonly aria-label="Query SPARQL per dati Camera" style="width: 100%; height: 250px; font-family: monospace; font-size:12px; padding: 10px; resize: vertical; background: #1e1e1e; color: #d4d4d4; border: 1px solid #ccc; border-radius: 4px;">
+<textarea id="sparql-query" readonly aria-label="Query SPARQL per dati Camera" style="width: 100%; height: 250px; font-family: monospace; font-size:12px; padding: 10px; resize: vertical; background: #1e1e1e; color: #d4d4d4; border: 1px solid #ccc; border-radius: 4px;">
 PREFIX ocd: <http://dati.camera.it/ocd/>
 PREFIX dc: <http://purl.org/dc/elements/1.1/>
 PREFIX foaf: <http://xmlns.com/foaf/0.1/>
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
-
 SELECT DISTINCT ?persona ?cognome ?nome ?dataNascita ?nato ?luogoNascita ?genere ?collegio ?nomeGruppo ?sigla ?commissione ?aggiornamento  
 WHERE {
   ?persona ocd:rif_mandatoCamera ?mandato; a foaf:Person.
@@ -286,7 +352,6 @@ WHERE {
      ocd:rif_leg <http://dati.camera.it/ocd/legislatura.rdf/repubblica_19>;
      ocd:rif_mandatoCamera ?mandato.
   ?d foaf:surname ?cognome; foaf:gender ?genere; foaf:firstName ?nome.
-  
   OPTIONAL {
     ?persona <http://purl.org/vocab/bio/0.1/Birth> ?nascita.
     ?nascita <http://purl.org/vocab/bio/0.1/date> ?dataNascita; 
@@ -294,18 +359,15 @@ WHERE {
     ?luogoNascitaUri dc:title ?luogoNascita. 
   }
   OPTIONAL { ?d <http://lod.xdams.org/ontologies/ods/modified> ?aggiornamento. }
-  
   ?mandato ocd:rif_elezione ?elezione.  
   MINUS { ?mandato ocd:endDate ?fineMandato. }
   ?elezione dc:coverage ?collegio.
-  
   OPTIONAL {
     ?aderisce ocd:rif_gruppoParlamentare ?gruppo.
     ?gruppo <http://purl.org/dc/terms/alternative> ?sigla.
     ?gruppo dc:title ?nomeGruppo.
   }
   MINUS { ?aderisce ocd:endDate ?fineAdesione }
-  
   OPTIONAL {
     ?d ocd:membro ?membro.
     ?membro ocd:rif_organo ?organo. 
@@ -315,8 +377,8 @@ WHERE {
 }
 ORDER BY ?cognome ?nome
 </textarea>
-                    <button type="button" id="copy-sparql-btn" style="position: absolute; top: 10px; right: 25px; padding: 6px 12px; cursor: pointer; border: none; border-radius: 4px; background: #0055A5; color: white; font-weight: bold;">Copia Query</button>
-                </div>
+                            <button type="button" id="copy-sparql-btn" style="position: absolute; top: 10px; right: 25px; padding: 6px 12px; cursor: pointer; border: none; border-radius: 4px; background: #0055A5; color: white; font-weight: bold;">Copia Query</button>
+                        </div>
                     </li>
                     <li><strong>Dati Emiciclo:</strong> Vai su <a href="https://www.camera.it/leg19/28" target="_blank" rel="noopener noreferrer">camera.it/deputati</a>. Salva la pagina o estrai il file sorgente HTML/JSON.</li>
                     <li>Carica entrambi i file qui sotto per generare la nuova cache.</li>
@@ -332,39 +394,37 @@ ORDER BY ?cognome ?nome
                     <label for="emiciclo-file">2. File Emiciclo (HTML/JSON):</label>
                     <input type="file" id="emiciclo-file" name="emiciclo_data" accept=".html,.json,.svg" required style="width: 100%; padding: 8px; border: 1px dashed var(--primary-color, #6366f1); border-radius: 4px; background: transparent; color: inherit;">
                 </div>
-                <button type="submit" id="submit-upload" class="btn-primary" style="margin-top: 10px;">Genera e Scarica data_cache.json</button>
+                <button type="submit" id="submit-upload" class="btn-primary" style="margin-top: 10px;">Genera e Aggiorna Cache</button>
                 <div id="upload-status" style="margin-top: 5px; font-weight: bold; font-size: 0.9rem; text-align: center;"></div>
             </form>
         </div>
-        <!-- FINE PANNELLO ADMIN -->
 
         <div style="text-align: center; margin-top: 20px;">
             <button id="btn-download-offline" class="btn-start" style="font-size: 16px; padding: 10px;">
                 📥 Scarica foto per Offline
             </button>
-            
             <button id="btn-force-update" class="btn-secondary" style="font-size: 16px; padding: 10px; margin-left: 10px;">
                 🔄 Aggiorna App
             </button>
             <div id="progress-container" style="display:none; margin-top: 10px;">
                 <progress id="offline-progress" value="0" max="100"></progress>
-                <span id="progress-text">0%</span>
+                <span id="offline-progress-text">0%</span>
             </div>
         </div>
-        
+
         <footer class="site-footer">
             <p>
                 Made with ❤️ by <a href="https://github.com/Roberto2213" target="_blank" rel="noopener noreferrer">Roberto Bastevole</a> Data from <a href="https://data.camera.it" target="_blank" rel="noopener noreferrer">data.camera.it</a>.
             </p>
             <p>Rilasciato sotto licenza CC-BY-SA-4.0 license.</p>
         </footer>
-
     </div>
 
+    <!-- MODALE DETTAGLIO DEPUTATO (Con Editor GodMode Integrato) -->
     <div id="modal-overlay" class="hidden">
         <div id="modal-content">
-            <button id="modal-close-btn">×</button>
-            
+            <button id="modal-close-btn">✕</button>
+
             <div id="modal-info-col">
                 <img id="modal-image" src="" alt="Foto deputato">
                 <h3 id="modal-name">Nome Deputato</h3>
@@ -372,23 +432,101 @@ ORDER BY ?cognome ?nome
                 <p id="modal-constituency" class="modal-detail-text"></p>
                 <p id="modal-gender" class="modal-detail-text"></p>
                 <p id="modal-seat" class="modal-detail-text"></p>
-                
+
                 <div id="modal-committees-container" class="hidden">
                     <h4>Commissioni</h4>
-                    <div id="modal-committees">
-                    </div>
+                    <div id="modal-committees"></div>
+                </div>
+
+                <!-- SEZIONE MODIFICA COMPLETA VISIBILE SOLO IN GOD MODE -->
+                <div id="modal-godmode-editor" class="hidden">
+                    <h4 style="margin: 0 0 8px 0; color: #10b981; display: flex; align-items: center; gap: 6px;">
+                        ⚡ Modifica Deputato (GodMode)
+                    </h4>
+                    <form id="modal-gm-form" class="gm-form-grid">
+                        <input type="hidden" id="modal-gm-key">
+
+                        <div>
+                            <label for="modal-gm-cognome">Cognome</label>
+                            <input type="text" id="modal-gm-cognome" required>
+                        </div>
+                        <div>
+                            <label for="modal-gm-nome">Nome</label>
+                            <input type="text" id="modal-gm-nome" required>
+                        </div>
+
+                        <div>
+                            <label for="modal-gm-gender">Genere</label>
+                            <select id="modal-gm-gender">
+                                <option value="male">Uomo (male)</option>
+                                <option value="female">Donna (female)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="modal-gm-seat">Seggio Emiciclo (1-661 o N/D)</label>
+                            <input type="text" id="modal-gm-seat" placeholder="Es. 140 o N/D">
+                        </div>
+
+                        <div>
+                            <label for="modal-gm-simple-group">Gruppo (Filtro Quiz/Mappa)</label>
+                            <select id="modal-gm-simple-group">
+                                <option value="Fratelli d'Italia">Fratelli d'Italia</option>
+                                <option value="Partito Democratico">Partito Democratico</option>
+                                <option value="Movimento 5 Stelle">Movimento 5 Stelle</option>
+                                <option value="Lega - Salvini Premier">Lega - Salvini Premier</option>
+                                <option value="Forza Italia">Forza Italia</option>
+                                <option value="Azione - Italia Viva">Azione - Italia Viva</option>
+                                <option value="Alleanza Verdi e Sinistra">Alleanza Verdi e Sinistra</option>
+                                <option value="Noi Moderati">Noi Moderati</option>
+                                <option value="Gruppo Misto">Gruppo Misto</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="modal-gm-status">Stato Mandato</label>
+                            <select id="modal-gm-status">
+                                <option value="in_carica">In carica</option>
+                                <option value="cessato">Cessato dal mandato</option>
+                            </select>
+                        </div>
+
+                        <div class="full-width">
+                            <label for="modal-gm-group-full">Nome Gruppo Completo (Ufficiale)</label>
+                            <input type="text" id="modal-gm-group-full" placeholder="Es. FRATELLI D'ITALIA">
+                        </div>
+
+                        <div class="full-width">
+                            <label for="modal-gm-constituency">Circoscrizione / Collegio</label>
+                            <input type="text" id="modal-gm-constituency" placeholder="Es. LOMBARDIA 1 - P01">
+                        </div>
+
+                        <div class="full-width">
+                            <label for="modal-gm-committees">Commissioni (separate da virgola)</label>
+                            <textarea id="modal-gm-committees" rows="2" placeholder="Es. I AFFARI COSTITUZIONALI, V BILANCIO"></textarea>
+                        </div>
+
+                        <div class="full-width">
+                            <label for="modal-gm-photo">URL Foto Deputato</label>
+                            <input type="url" id="modal-gm-photo" placeholder="https://documenti.camera.it/...">
+                        </div>
+
+                        <div class="full-width" style="margin-top: 6px;">
+                            <button type="submit" id="modal-gm-save-btn" class="btn-primary" style="width: 100%; background: #10b981;">
+                                💾 Salva Tutti i Dati
+                            </button>
+                            <div id="modal-gm-feedback" style="margin-top: 8px; font-size: 0.85rem; font-weight: 700; text-align: center;"></div>
+                        </div>
+                    </form>
                 </div>
             </div>
-            
+
             <iframe id="modal-emiciclo" src="about:blank" title="Posizione Emiciclo" class="hidden"></iframe>
         </div>
     </div>
-    
+
     <div id="emiciclo-view-overlay" class="hidden">
-        <button id="emiciclo-view-close-btn">×</button>
+        <button id="emiciclo-view-close-btn">✕</button>
         <div id="emiciclo-view-content">
             <iframe id="emiciclo-view-iframe" src="about:blank" title="Mappa Emiciclo Completo"></iframe>
-            
             <div id="emiciclo-view-legend">
                 <div class="group-label" id="label-fdi">Fratelli d'Italia</div>
                 <div class="group-label" id="label-lega">Lega</div>
@@ -403,20 +541,20 @@ ORDER BY ?cognome ?nome
         </div>
     </div>
 
-    <!-- PULSANTE DISCRETO GODMODE (In basso a destra o attivabile con Ctrl+Shift+G) -->
-    <button id="godmode-trigger-btn" title="Accesso GodMode (Ctrl+Shift+G)" style="position: fixed; bottom: 12px; right: 12px; z-index: 999; background: rgba(30, 41, 59, 0.75); color: #fff; border: 1px solid rgba(255,255,255,0.2); border-radius: 50%; width: 38px; height: 38px; cursor: pointer; font-size: 16px; display: flex; align-items: center; justify-content: center; backdrop-filter: blur(4px);">
+    <!-- PULSANTE ATTIVAZIONE GODMODE (In basso a destra o Ctrl+Shift+G) -->
+    <button id="godmode-trigger-btn" title="Accesso GodMode (Ctrl+Shift+G)" style="position: fixed; bottom: 14px; right: 14px; z-index: 999; background: rgba(30, 41, 59, 0.85); color: #fff; border: 1px solid rgba(255,255,255,0.25); border-radius: 50%; width: 42px; height: 42px; cursor: pointer; font-size: 18px; display: flex; align-items: center; justify-content: center; backdrop-filter: blur(4px); box-shadow: 0 4px 12px rgba(0,0,0,0.3);">
         🔒
     </button>
 
-    <!-- MODALE GODMODE -->
+    <!-- MODALE LOGIN / ACCESSO RAPIDO GODMODE -->
     <div id="godmode-overlay" class="hidden" style="position: fixed; inset: 0; background: rgba(0,0,0,0.75); z-index: 3000; display: flex; align-items: center; justify-content: center; padding: 15px; backdrop-filter: blur(4px);">
-        <div style="background: var(--surface-color, #1e293b); color: var(--text-color, #f8fafc); width: 100%; max-width: 720px; max-height: 90vh; overflow-y: auto; border-radius: 12px; padding: 24px; position: relative; box-shadow: 0 15px 35px rgba(0,0,0,0.5); border: 1px solid rgba(99, 102, 241, 0.4);">
-            <button id="godmode-close-btn" style="position: absolute; top: 15px; right: 18px; background: transparent; border: none; font-size: 26px; color: inherit; cursor: pointer;">×</button>
+        <div style="background: var(--surface-color, #1e293b); color: var(--text-color, #f8fafc); width: 100%; max-width: 460px; border-radius: 12px; padding: 24px; position: relative; box-shadow: 0 15px 35px rgba(0,0,0,0.5); border: 1px solid rgba(99, 102, 241, 0.4);">
+            <button id="godmode-close-btn" style="position: absolute; top: 15px; right: 18px; background: transparent; border: none; font-size: 22px; color: inherit; cursor: pointer;">✕</button>
 
-            <!-- VISTA 1: LOGIN -->
+            <!-- VISTA LOGIN -->
             <div id="godmode-login-view">
                 <h2 style="margin-top: 0;">⚡ Terminale GodMode</h2>
-                <p style="font-size: 0.9rem; opacity: 0.8;">Inserisci le credenziali amministrative per modificare l'anagrafica e i seggi dei deputati.</p>
+                <p style="font-size: 0.9rem; opacity: 0.85;">Sblocca la modalità amministratore per modificare qualsiasi attributo dei deputati direttamente dalla sezione <strong>"Cerca un Deputato"</strong>.</p>
                 <form id="godmode-login-form" style="display: flex; flex-direction: column; gap: 12px; margin-top: 15px;">
                     <input type="text" id="gm-username" placeholder="Username identificativo" required autocomplete="off" style="padding: 10px; border-radius: 6px; border: 1px solid #475569; background: rgba(0,0,0,0.2); color: inherit;">
                     <input type="password" id="gm-password" placeholder="Passphrase di sicurezza" required style="padding: 10px; border-radius: 6px; border: 1px solid #475569; background: rgba(0,0,0,0.2); color: inherit;">
@@ -425,79 +563,16 @@ ORDER BY ?cognome ?nome
                 </form>
             </div>
 
-            <!-- VISTA 2: EDITOR DEPUTATO -->
-            <div id="godmode-editor-view" class="hidden">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; padding-right: 30px;">
-                    <h2 style="margin: 0;">⚡ GodMode: Editor Deputati</h2>
-                    <button id="gm-logout-btn" class="btn-secondary" style="padding: 6px 12px; font-size: 0.85rem; background: #ef4444; color: white; border: none;">Blocca Sessione</button>
+            <!-- VISTA STATO ATTIVO -->
+            <div id="godmode-active-view" class="hidden" style="text-align: center;">
+                <h2 style="margin-top: 0; color: #10b981;">🔓 GodMode Attiva</h2>
+                <p style="font-size: 0.92rem; opacity: 0.9; margin-bottom: 20px;">
+                    Ora puoi andare in <strong>"Cerca un Deputato"</strong>, cliccare su qualsiasi scheda e modificare tutti i suoi dati (Nome, Cognome, Gruppo, Seggio, Commissioni, Collegio, Foto e Stato).
+                </p>
+                <div style="display: flex; flex-direction: column; gap: 10px;">
+                    <button type="button" id="gm-goto-search-btn" class="btn-primary">Vai a Cerca e Modifica Deputato</button>
+                    <button type="button" id="gm-logout-btn" class="btn-secondary" style="background: #ef4444; color: #fff; border: none;">Disattiva GodMode</button>
                 </div>
-
-                <!-- Ricerca rapida deputato -->
-                <div class="form-group" style="margin-bottom: 15px;">
-                    <label for="gm-search-input" style="font-weight: 600; font-size: 0.9rem;">Cerca Deputato da modificare (Cognome, Nome o Seggio):</label>
-                    <input type="text" id="gm-search-input" placeholder="Digita es. 'Fontana', 'Meloni' o numero seggio..." style="width: 100%; padding: 10px; margin-top: 6px; border-radius: 6px; border: 1px solid #6366f1; background: rgba(0,0,0,0.2); color: inherit; box-sizing: border-box;">
-                    <div id="gm-search-results" style="max-height: 180px; overflow-y: auto; margin-top: 6px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.1);"></div>
-                </div>
-
-                <!-- Form di modifica -->
-                <form id="gm-edit-form" class="hidden" style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 15px; padding-top: 15px; border-top: 1px solid rgba(255,255,255,0.15);">
-                    <input type="hidden" id="gm-dep-key">
-
-                    <div>
-                        <label style="font-size: 0.8rem; font-weight: 600;">Cognome</label>
-                        <input type="text" id="gm-cognome" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #475569; background: rgba(0,0,0,0.2); color: inherit; box-sizing: border-box;">
-                    </div>
-                    <div>
-                        <label style="font-size: 0.8rem; font-weight: 600;">Nome</label>
-                        <input type="text" id="gm-nome" required style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #475569; background: rgba(0,0,0,0.2); color: inherit; box-sizing: border-box;">
-                    </div>
-
-                    <div>
-                        <label style="font-size: 0.8rem; font-weight: 600;">Sesso / Genere</label>
-                        <select id="gm-sesso" style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #fff; box-sizing: border-box;">
-                            <option value="Maschio">Maschio</option>
-                            <option value="Femmina">Femmina</option>
-                            <option value="M">M</option>
-                            <option value="F">F</option>
-                        </select>
-                    </div>
-
-                    <div>
-                        <label style="font-size: 0.8rem; font-weight: 600;">Posto / Seggio Emiciclo (1-661)</label>
-                        <input type="text" id="gm-seat" placeholder="Es. 124" style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #475569; background: rgba(0,0,0,0.2); color: inherit; box-sizing: border-box;">
-                    </div>
-
-                    <div style="grid-column: 1 / -1;">
-                        <label style="font-size: 0.8rem; font-weight: 600;">Gruppo Parlamentare</label>
-                        <input type="text" id="gm-group" list="gm-groups-datalist" placeholder="Es. Fratelli d'Italia, Partito Democratico, Misto..." style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #475569; background: rgba(0,0,0,0.2); color: inherit; box-sizing: border-box;">
-                        <datalist id="gm-groups-datalist"></datalist>
-                    </div>
-
-                    <div style="grid-column: 1 / -1;">
-                        <label style="font-size: 0.8rem; font-weight: 600;">Commissioni (separate da virgola)</label>
-                        <input type="text" id="gm-committees" placeholder="Es. I Affari Costituzionali, V Bilancio" style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #475569; background: rgba(0,0,0,0.2); color: inherit; box-sizing: border-box;">
-                    </div>
-
-                    <div>
-                        <label style="font-size: 0.8rem; font-weight: 600;">Circoscrizione / Collegio</label>
-                        <input type="text" id="gm-circoscrizione" style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #475569; background: rgba(0,0,0,0.2); color: inherit; box-sizing: border-box;">
-                    </div>
-
-                    <div>
-                        <label style="font-size: 0.8rem; font-weight: 600;">URL Foto</label>
-                        <input type="url" id="gm-foto" style="width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #475569; background: rgba(0,0,0,0.2); color: inherit; box-sizing: border-box;">
-                    </div>
-
-                    <div style="grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; margin-top: 4px;">
-                        <input type="checkbox" id="gm-cessato" style="width: 18px; height: 18px;">
-                        <label for="gm-cessato" style="font-size: 0.9rem; cursor: pointer;">Deputato cessato dal mandato</label>
-                    </div>
-
-                    <div style="grid-column: 1 / -1; margin-top: 8px;">
-                        <button type="submit" class="btn-primary" style="width: 100%;">💾 Salva Modifiche Deputato</button>
-                        <div id="gm-save-feedback" style="margin-top: 8px; text-align: center; font-weight: 700; font-size: 0.9rem;"></div>
-                    </div>
-                </form>
             </div>
         </div>
     </div>
@@ -505,216 +580,6 @@ ORDER BY ?cognome ?nome
     <audio id="audio-correct" src="/static/audio/correct.wav" preload="auto"></audio>
     <audio id="audio-incorrect" src="/static/audio/incorrect.wav" preload="auto"></audio>
     <audio id="audio-start" src="/static/audio/round_start.wav" preload="auto"></audio>
-
-    <script>
-    (function() {
-        let gmAuthenticated = false;
-        let gmDeputies = [];
-
-        const triggerBtn = document.getElementById('godmode-trigger-btn');
-        const overlay = document.getElementById('godmode-overlay');
-        const closeBtn = document.getElementById('godmode-close-btn');
-        const loginView = document.getElementById('godmode-login-view');
-        const editorView = document.getElementById('godmode-editor-view');
-        const loginForm = document.getElementById('godmode-login-form');
-        const loginError = document.getElementById('gm-login-error');
-        const logoutBtn = document.getElementById('gm-logout-btn');
-        const searchInput = document.getElementById('gm-search-input');
-        const searchResults = document.getElementById('gm-search-results');
-        const editForm = document.getElementById('gm-edit-form');
-        const saveFeedback = document.getElementById('gm-save-feedback');
-        const adminPanel = document.getElementById('admin-panel');
-
-        async function checkStatus() {
-            try {
-                const res = await fetch('/api/godmode/status');
-                const data = await res.json();
-                setAuthState(Boolean(data.authenticated));
-            } catch (e) {
-                console.error("Errore verifica stato GodMode", e);
-            }
-        }
-
-        function setAuthState(isAuth) {
-            gmAuthenticated = isAuth;
-            triggerBtn.textContent = isAuth ? '⚡' : '🔒';
-            triggerBtn.style.background = isAuth ? '#10b981' : 'rgba(30, 41, 59, 0.75)';
-            if (adminPanel) {
-                adminPanel.classList.toggle('hidden', !isAuth);
-            }
-            if (isAuth) {
-                loginView.classList.add('hidden');
-                editorView.classList.remove('hidden');
-                loadDeputiesForGodMode();
-            } else {
-                loginView.classList.remove('hidden');
-                editorView.classList.add('hidden');
-                editForm.classList.add('hidden');
-            }
-        }
-
-        async function loadDeputiesForGodMode() {
-            try {
-                const res = await fetch('/api/deputies');
-                if (res.ok) {
-                    gmDeputies = await res.json();
-                    populateGroupsDatalist();
-                }
-            } catch (e) {
-                console.error("Errore caricamento deputati in GodMode", e);
-            }
-        }
-
-        function populateGroupsDatalist() {
-            const dl = document.getElementById('gm-groups-datalist');
-            dl.innerHTML = '';
-            const groups = [...new Set(gmDeputies.map(d => d.simple_group || d.gruppo).filter(Boolean))].sort();
-            groups.forEach(g => {
-                const opt = document.createElement('option');
-                opt.value = g;
-                dl.appendChild(opt);
-            });
-        }
-
-        function getDeputyKey(d) {
-            return String(d.id || d.persona || `${d.cognome || ''}_${d.nome || ''}`);
-        }
-
-        triggerBtn.addEventListener('click', () => {
-            overlay.classList.remove('hidden');
-            if (gmAuthenticated) searchInput.focus();
-            else document.getElementById('gm-username').focus();
-        });
-
-        closeBtn.addEventListener('click', () => overlay.classList.add('hidden'));
-
-        // Scorciatoia rapida da tastiera: Ctrl + Shift + G
-        window.addEventListener('keydown', (e) => {
-            if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'g') {
-                e.preventDefault();
-                overlay.classList.toggle('hidden');
-                if (!overlay.classList.contains('hidden')) {
-                    if (gmAuthenticated) searchInput.focus();
-                    else document.getElementById('gm-username').focus();
-                }
-            }
-        });
-
-        loginForm.addEventListener('submit', async (e) => {
-            e.preventDefault();
-            loginError.textContent = '';
-            const username = document.getElementById('gm-username').value;
-            const password = document.getElementById('gm-password').value;
-
-            try {
-                const res = await fetch('/api/godmode/login', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ username, password })
-                });
-                const data = await res.json();
-                if (res.ok && data.success) {
-                    document.getElementById('gm-password').value = '';
-                    setAuthState(true);
-                } else {
-                    loginError.textContent = data.error || 'Accesso rifiutato.';
-                }
-            } catch (err) {
-                loginError.textContent = 'Errore di rete durante il login.';
-            }
-        });
-
-        logoutBtn.addEventListener('click', async () => {
-            await fetch('/api/godmode/logout', { method: 'POST' });
-            setAuthState(false);
-        });
-
-        searchInput.addEventListener('input', () => {
-            const q = searchInput.value.trim().toLowerCase();
-            searchResults.innerHTML = '';
-            if (!q) return;
-
-            const matches = gmDeputies.filter(d => {
-                const full = `${d.cognome || ''} ${d.nome || ''} ${d.seat || d.seggio || ''} ${d.simple_group || ''}`.toLowerCase();
-                return full.includes(q);
-            }).slice(0, 15);
-
-            matches.forEach(d => {
-                const row = document.createElement('div');
-                row.style.cssText = 'padding: 8px 12px; cursor: pointer; border-bottom: 1px solid rgba(255,255,255,0.08); display: flex; justify-content: space-between; font-size: 0.9rem;';
-                const seatNum = d.seat || d.seggio || d.posto || 'N/D';
-                row.textContent = `${d.cognome || ''} ${d.nome || ''} (${d.simple_group || d.gruppo || 'Misto'}) — Seggio: ${seatNum}`;
-                row.addEventListener('mouseenter', () => row.style.background = 'rgba(99, 102, 241, 0.25)');
-                row.addEventListener('mouseleave', () => row.style.background = 'transparent');
-                row.addEventListener('click', () => selectDeputyForEdit(d));
-                searchResults.appendChild(row);
-            });
-        });
-
-        function selectDeputyForEdit(d) {
-            searchResults.innerHTML = '';
-            searchInput.value = `${d.cognome || ''} ${d.nome || ''}`;
-            editForm.classList.remove('hidden');
-            saveFeedback.textContent = '';
-
-            document.getElementById('gm-dep-key').value = getDeputyKey(d);
-            document.getElementById('gm-cognome').value = d.cognome || d.lastname || '';
-            document.getElementById('gm-nome').value = d.nome || d.firstname || '';
-            document.getElementById('gm-sesso').value = d.sesso || d.genere || d.gender || 'Maschio';
-            document.getElementById('gm-seat').value = d.seat || d.seggio || d.posto || '';
-            document.getElementById('gm-group').value = d.simple_group || d.gruppo || d.group || '';
-
-            const comms = Array.isArray(d.committees) ? d.committees.join(', ') : (d.commissione || '');
-            document.getElementById('gm-committees').value = comms;
-            document.getElementById('gm-circoscrizione').value = d.circoscrizione || d.collegio || '';
-            document.getElementById('gm-foto').value = d.foto || d.image_url || '';
-            document.getElementById('gm-cessato').checked = Boolean(d.cessato || d.is_cessato);
-        }
-
-        editForm.addEventListener('submit', async (e) => {
-            e.preventDefault();
-            saveFeedback.style.color = '#f8fafc';
-            saveFeedback.textContent = 'Salvataggio in corso...';
-
-            const payload = {
-                lookup_key: document.getElementById('gm-dep-key').value,
-                cognome: document.getElementById('gm-cognome').value,
-                nome: document.getElementById('gm-nome').value,
-                sesso: document.getElementById('gm-sesso').value,
-                seat: document.getElementById('gm-seat').value,
-                simple_group: document.getElementById('gm-group').value,
-                committees: document.getElementById('gm-committees').value,
-                circoscrizione: document.getElementById('gm-circoscrizione').value,
-                foto: document.getElementById('gm-foto').value,
-                cessato: document.getElementById('gm-cessato').checked
-            };
-
-            try {
-                const res = await fetch('/api/godmode/deputy', {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(payload)
-                });
-                const data = await res.json();
-
-                if (res.ok && data.success) {
-                    saveFeedback.style.color = '#10b981';
-                    saveFeedback.textContent = '✅ ' + data.message + ' Ricarico i dati...';
-                    await loadDeputiesForGodMode();
-                    setTimeout(() => window.location.reload(), 900);
-                } else {
-                    saveFeedback.style.color = '#ef4444';
-                    saveFeedback.textContent = '❌ ' + (data.error || 'Errore durante il salvataggio.');
-                }
-            } catch (err) {
-                saveFeedback.style.color = '#ef4444';
-                saveFeedback.textContent = '❌ Errore di rete durante il salvataggio.';
-            }
-        });
-
-        checkStatus();
-    })();
-    </script>
 
     <script src="/static/training_logic.js" defer></script>
 </body>
