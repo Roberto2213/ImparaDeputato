@@ -1,444 +1,496 @@
-import json
-import os
-import tempfile
-import logging
-import threading
-from functools import wraps
-from flask import Flask, render_template, jsonify, send_from_directory, request, session
-from werkzeug.utils import secure_filename
-from werkzeug.security import generate_password_hash, check_password_hash
+"""Server Flask di ImparaDeputato."""
+from __future__ import annotations
 
-try:
-    from build_data_cache import process_open_data, process_emiciclo, build_final_cache, _parse_simple_group
-except ImportError:
-    logging.warning("Modulo 'build_data_cache' non trovato.")
-    def _parse_simple_group(gruppo: str) -> str:
-        g_up = (gruppo or "").upper()
-        if "5 STELLE" in g_up: return "Movimento 5 Stelle"
-        if "FRATELLI D'ITALIA" in g_up or "FDI" in g_up: return "Fratelli d'Italia"
-        if "DEMOCRATICO" in g_up or "PD" in g_up: return "Partito Democratico"
-        if "LEGA" in g_up: return "Lega - Salvini Premier"
-        if "FORZA ITALIA" in g_up or "FI" in g_up: return "Forza Italia"
-        if "AZIONE" in g_up or "ITALIA VIVA" in g_up or "RENEW" in g_up: return "Azione - Italia Viva"
-        if "VERDI" in g_up or "SINISTRA" in g_up or "AVS" in g_up: return "Alleanza Verdi e Sinistra"
-        if "MODERATI" in g_up: return "Noi Moderati"
-        return "Gruppo Misto"
+import json
+import logging
+import os
+import secrets
+import tempfile
+import threading
+import time
+from collections import defaultdict, deque
+from datetime import datetime, timezone
+from functools import wraps
+from typing import Any, Optional
+
+from flask import Flask, jsonify, render_template, request, send_from_directory, session
+from werkzeug.security import check_password_hash
+
+import build_data_cache as bdc
+
+logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+logger = logging.getLogger("imparadeputato")
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-TEMPLATE_DIR = os.path.join(BASE_DIR, 'templates')
-STATIC_DIR = os.path.join(BASE_DIR, 'static')
+STATIC_DIR = os.path.join(BASE_DIR, "static")
+CACHE_FILE = bdc.DEFAULT_CACHE_FILE
+SEGGI_FILE = bdc.DEFAULT_SEGGI_FILE
+UPDATE_STATUS_FILE = os.path.join(tempfile.gettempdir(), "imparadeputato_update_status.json")
+ND = bdc.ND
 
-app = Flask(__name__, template_folder=TEMPLATE_DIR, static_folder=STATIC_DIR)
-app.secret_key = os.environ.get('FLASK_SECRET_KEY', '9f8e7d6c5b4a3f2e1d0c9b8a7f6e5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a9f8e')
-
-CACHE_FILE = os.path.join(BASE_DIR, 'data_cache.json')
-SEGGI_FILE = os.path.join(STATIC_DIR, 'seggi.json')
-
-file_lock = threading.Lock()
-
-# --- CREDENZIALI GODMODE ---
-# Default Username: montecitorio_root_x19
-# Default Passphrase: C4m3r4$GodMode!Transatlantico_2026#
-GODMODE_USER = os.environ.get('GODMODE_USER', 'montecitorio_root_x19')
-GODMODE_HASH = os.environ.get(
-    'GODMODE_HASH',
-    generate_password_hash('C4m3r4$GodMode!Transatlantico_2026#', method='pbkdf2:sha256:600000')
+app = Flask(__name__, template_folder=os.path.join(BASE_DIR, "templates"), static_folder=STATIC_DIR)
+app.config.update(
+    MAX_CONTENT_LENGTH=15 * 1024 * 1024,
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=os.environ.get("SESSION_COOKIE_SECURE", "0") == "1",
 )
 
-app.config['MAX_CONTENT_LENGTH'] = 15 * 1024 * 1024
-ALLOWED_EXTENSIONS = {'json', 'html', 'svg'}
+_secret = os.environ.get("FLASK_SECRET_KEY")
+if not _secret:
+    logger.warning("FLASK_SECRET_KEY non impostata: uso una chiave casuale (le sessioni GodMode scadono a ogni riavvio).")
+    _secret = secrets.token_hex(32)
+app.secret_key = _secret
+
+# --------------------------------------------------------------------------
+# CREDENZIALI GODMODE: solo da variabili d'ambiente, mai nel codice.
+#   GODMODE_USER           nome utente
+#   GODMODE_PASSWORD_HASH  hash werkzeug (consigliato), oppure
+#   GODMODE_PASSWORD       password in chiaro (solo se l'hash non è disponibile)
+# Per generare l'hash:
+#   python -c "from werkzeug.security import generate_password_hash as g; print(g('LA_TUA_PASSWORD'))"
+# --------------------------------------------------------------------------
+GODMODE_USER = os.environ.get("GODMODE_USER", "").strip()
+GODMODE_HASH = os.environ.get("GODMODE_PASSWORD_HASH") or os.environ.get("GODMODE_HASH", "")
+GODMODE_PLAIN = os.environ.get("GODMODE_PASSWORD", "")
+GODMODE_ENABLED = bool(GODMODE_USER and (GODMODE_HASH or GODMODE_PLAIN))
+if not GODMODE_ENABLED:
+    logger.warning("GodMode disattivata: imposta GODMODE_USER e GODMODE_PASSWORD_HASH (o GODMODE_PASSWORD).")
+
+ALLOWED_OPEN_DATA_EXT = {"json", "csv", "tsv", "txt"}
+ALLOWED_EMICICLO_EXT = {"html", "htm", "svg", "json", "txt", "xml"}
+MAX_FIELD_LEN = 300
 
 
-def allowed_file(filename: str) -> bool:
-    return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
+# --------------------------------------------------------------------------
+# ACCESSO AI DATI (cache in memoria invalidata dalla data di modifica del file)
+# --------------------------------------------------------------------------
+def _normalize_deputy(d: dict, idx: int) -> dict:
+    """Riporta qualunque formato (anche legacy) ai campi canonici usati dal frontend."""
+    cognome = str(d.get("cognome") or "").strip()
+    nome = str(d.get("nome") or "").strip()
+    name = str(d.get("name") or d.get("full_name") or f"{cognome} {nome}").strip()
+    if not cognome and name:
+        cognome, _, nome = name.partition(" ")
+
+    group = bdc.clean_group_name(str(d.get("group") or d.get("gruppo") or "MISTO"))
+    simple = d.get("simple_group") if d.get("simple_group") in bdc.SIMPLE_GROUPS else bdc.parse_simple_group(group)
+
+    raw_gender = str(d.get("gender") or d.get("genere") or d.get("sesso") or "").strip().lower()
+    gender = "female" if raw_gender in ("female", "femmina", "f", "donna") else "male"
+
+    committees = d.get("committees") or d.get("commissioni") or []
+    if isinstance(committees, str):
+        committees = [c.strip() for c in committees.split(",") if c.strip()]
+
+    seat = str(d.get("seat") or d.get("seggio") or d.get("posto") or "").strip()
+    ceased = d.get("status") == "cessato" or d.get("cessato") is True
+
+    return {
+        "id": str(d.get("id") or f"dep_{idx}"),
+        "name": name,
+        "cognome": cognome,
+        "nome": nome,
+        "photo_url": str(d.get("photo_url") or d.get("foto") or d.get("image_url") or "").replace("http://", "https://"),
+        "group": group,
+        "simple_group": simple,
+        "status": "cessato" if ceased else "in_carica",
+        "gender": gender,
+        "constituency": str(d.get("constituency") or d.get("circoscrizione") or d.get("collegio") or ND),
+        "committees": [str(c) for c in committees],
+        "seat": ND if ceased or seat in ("", "None", "null") else seat,
+    }
+
+
+class DataStore:
+    def __init__(self, path: str) -> None:
+        self.path = path
+        self.lock = threading.RLock()
+        self._mtime: Optional[float] = None
+        self._deputies: list[dict] = []
+        self._committees: list[str] = []
+        self._updated_at: Optional[str] = None
+
+    def _reload_if_needed(self) -> None:
+        try:
+            mtime = os.path.getmtime(self.path)
+        except OSError:
+            self._mtime, self._deputies, self._committees = None, [], []
+            return
+        if mtime == self._mtime:
+            return
+        try:
+            raw = bdc.load_cache(self.path)
+        except (OSError, ValueError) as e:
+            logger.error("Cache illeggibile (%s): continuo con i dati in memoria.", e)
+            return
+        self._deputies = [_normalize_deputy(d, i) for i, d in enumerate(raw.get("deputies", []))]
+        self._committees = bdc.sort_committees(
+            list(raw.get("committees", [])) + [c for d in self._deputies for c in d["committees"]]
+        )
+        self._updated_at = raw.get("updated_at")
+        self._mtime = mtime
+        logger.info("Cache caricata: %d deputati.", len(self._deputies))
+
+    def snapshot(self) -> tuple[list[dict], list[str], Optional[str]]:
+        with self.lock:
+            self._reload_if_needed()
+            return self._deputies, self._committees, self._updated_at
+
+    def save(self, deputies: list[dict]) -> None:
+        with self.lock:
+            data = {
+                "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "deputies": deputies,
+                "committees": bdc.sort_committees(c for d in deputies for c in d.get("committees", [])),
+            }
+            bdc.atomic_write_json(self.path, data)
+            bdc.sync_seggi(deputies, SEGGI_FILE)
+            self._mtime = None
+
+
+store = DataStore(CACHE_FILE)
+
+
+def _valid_seat_ids() -> set[str]:
+    try:
+        with open(SEGGI_FILE, "r", encoding="utf-8-sig") as f:
+            return {str(s.get("id")) for s in json.load(f)}
+    except (OSError, ValueError):
+        return set()
+
+
+# --------------------------------------------------------------------------
+# HEADER E SICUREZZA
+# --------------------------------------------------------------------------
+@app.after_request
+def add_headers(response):
+    if request.path.startswith("/static/") or request.path == "/service-worker.js":
+        response.headers["Cache-Control"] = "no-cache"  # rivalidazione via ETag: 304 se invariato
+    else:
+        response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "SAMEORIGIN"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    return response
 
 
 def godmode_required(f):
     @wraps(f)
     def decorated(*args, **kwargs):
-        if not session.get('godmode_active'):
-            return jsonify({'error': 'Accesso negato. Attiva prima la GodMode.'}), 403
+        if not session.get("godmode_active"):
+            return jsonify({"error": "Accesso negato. Attiva prima la GodMode."}), 403
         return f(*args, **kwargs)
     return decorated
 
 
-def atomic_write_json(filepath: str, data) -> None:
-    """Scrittura atomica su filesystem per prevenire corruzione dati in concorrenza."""
-    dir_name = os.path.dirname(filepath)
-    fd, tmp_path = tempfile.mkstemp(dir=dir_name, suffix='.tmp', text=True)
-    try:
-        with os.fdopen(fd, 'w', encoding='utf-8') as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-        os.replace(tmp_path, filepath)
-    except Exception:
-        if os.path.exists(tmp_path):
-            os.remove(tmp_path)
-        raise
+_login_attempts: dict[str, deque] = defaultdict(deque)
+_LOGIN_WINDOW_S, _LOGIN_MAX_ATTEMPTS = 15 * 60, 8
 
 
-def _map_group_to_seggi_code(group_name: str) -> str:
-    """Converte il gruppo parlamentare nel codice colore atteso da emiciclo_moderno.html."""
-    g = (group_name or '').upper()
-    if "FRATELLI D'ITALIA" in g or g == "FDI": return "FDI"
-    if "LEGA" in g: return "LEGA"
-    if "FORZA ITALIA" in g or "FI-PPE" in g: return "FI-PPE"
-    if "DEMOCRATICO" in g or "PD-IDP" in g: return "PD-IDP"
-    if "5 STELLE" in g or "M5S" in g: return "M5S"
-    if "VERDI" in g or "SINISTRA" in g or "AVS" in g: return "AVS"
-    if "ITALIA VIVA" in g or "IVICRE" in g: return "IVICRE"
-    if "AZIONE" in g or "AZ-PER" in g or "APERRE" in g: return "AZ-PER"
-    if "MODERATI" in g or "NM-M-C" in g: return "NM-M-C"
-    return "Misto"
+def _too_many_attempts(ip: str) -> bool:
+    now = time.monotonic()
+    q = _login_attempts[ip]
+    while q and now - q[0] > _LOGIN_WINDOW_S:
+        q.popleft()
+    return len(q) >= _LOGIN_MAX_ATTEMPTS
 
 
-@app.after_request
-def add_header(response):
-    response.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate, public, max-age=0'
-    response.headers['Pragma'] = 'no-cache'
-    response.headers['Expires'] = '0'
-    return response
+def _check_credentials(username: str, password: str) -> bool:
+    if not GODMODE_ENABLED or not secrets.compare_digest(username, GODMODE_USER):
+        return False
+    if GODMODE_HASH:
+        return check_password_hash(GODMODE_HASH, password)
+    return secrets.compare_digest(password, GODMODE_PLAIN)
 
 
-def get_fresh_data():
-    if not os.path.exists(CACHE_FILE):
-        return [], []
-    with file_lock:
-        try:
-            with open(CACHE_FILE, 'r', encoding='utf-8') as f:
-                data = json.load(f)
-                deputies = data.get('deputies', [])
-                committees = data.get('committees', [])
-
-                for idx, d in enumerate(deputies):
-                    if not d.get('id'):
-                        d['id'] = f"dep_{idx}"
-
-                    # Normalizzazione Foto
-                    foto = (d.get('photo_url') or d.get('foto') or d.get('image_url') or '').replace('http://', 'https://')
-                    d['photo_url'] = foto
-                    d['foto'] = foto
-                    d['image_url'] = foto
-
-                    # Normalizzazione Genere ('male' | 'female') per compatibilità frontend
-                    raw_gen = str(d.get('gender') or d.get('genere') or d.get('sesso') or 'male').strip().lower()
-                    norm_gen = 'female' if raw_gen in ('female', 'femmina', 'f', 'donna') else 'male'
-                    d['gender'] = norm_gen
-                    d['genere'] = norm_gen
-                    d['sesso'] = 'Femmina' if norm_gen == 'female' else 'Maschio'
-
-                    # Normalizzazione Collegio / Circoscrizione
-                    col = d.get('constituency') or d.get('circoscrizione') or d.get('collegio') or 'N/D'
-                    d['constituency'] = col
-                    d['circoscrizione'] = col
-                    d['collegio'] = col
-
-                    # Normalizzazione Stato ('in_carica' | 'cessato')
-                    if d.get('cessato') is True or d.get('status') == 'cessato':
-                        d['status'] = 'cessato'
-                        d['cessato'] = True
-                    else:
-                        d['status'] = 'in_carica'
-                        d['cessato'] = False
-
-                    # Normalizzazione Seggio
-                    seat_val = d.get('seat') or d.get('seggio') or d.get('posto')
-                    d['seat'] = str(seat_val).strip() if seat_val not in (None, '', 'None') else 'N/D'
-
-                    # Normalizzazione Commissioni
-                    comms = d.get('committees') or d.get('commissioni') or []
-                    if isinstance(comms, str):
-                        comms = [c.strip() for c in comms.split(',') if c.strip()]
-                    d['committees'] = comms
-                    d['commissioni'] = comms
-
-                return deputies, committees
-        except Exception as e:
-            logging.error(f"Errore caricamento cache: {e}", exc_info=True)
-            return [], []
+def _ext(filename: str) -> str:
+    return filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
 
 
-@app.route('/')
+# --------------------------------------------------------------------------
+# ROUTE PUBBLICHE
+# --------------------------------------------------------------------------
+@app.route("/")
 def index():
-    return render_template('training.html')
+    return render_template("training.html", sparql_query=bdc.SPARQL_QUERY)
 
 
-@app.route('/service-worker.js')
-def service_worker():
-    return send_from_directory(BASE_DIR, 'service-worker.js')
-
-
-@app.route('/data_cache.json')
-def serve_data_cache():
-    deputies, committees = get_fresh_data()
-    return jsonify({"deputies": deputies, "committees": committees})
-
-
-@app.route('/api/deputies')
-def get_deputies():
-    deputies, _ = get_fresh_data()
-    return jsonify(deputies)
-
-
-@app.route('/api/groups')
-def get_groups():
-    deputies, _ = get_fresh_data()
-    groups = set(d.get('simple_group', 'Gruppo Misto') for d in deputies if d.get('simple_group'))
-    return jsonify(['Tutti'] + sorted(list(groups)))
-
-
-@app.route('/api/committees')
-def get_committees():
-    _, committees = get_fresh_data()
-    return jsonify(['Tutte'] + committees)
-
-
-@app.route('/emiciclo')
+@app.route("/emiciclo")
 def mappa_moderna():
-    return render_template('emiciclo_moderno.html')
+    return render_template("emiciclo_moderno.html")
 
 
-@app.route('/manifest.json')
+@app.route("/service-worker.js")
+def service_worker():
+    resp = send_from_directory(BASE_DIR, "service-worker.js", mimetype="application/javascript")
+    resp.headers["Service-Worker-Allowed"] = "/"
+    return resp
+
+
+@app.route("/manifest.json")
 def manifest():
-    return send_from_directory(STATIC_DIR, 'manifest.json')
+    return send_from_directory(STATIC_DIR, "manifest.json")
 
 
-# ==========================================
-# ENDPOINTS GODMODE (AUTENTICAZIONE & EDIT)
-# ==========================================
+@app.route("/data_cache.json")
+def serve_data_cache():
+    deputies, committees, updated_at = store.snapshot()
+    return jsonify({"updated_at": updated_at, "deputies": deputies, "committees": committees})
 
-@app.route('/api/godmode/status', methods=['GET'])
+
+@app.route("/api/deputies")
+def get_deputies():
+    return jsonify(store.snapshot()[0])
+
+
+@app.route("/api/groups")
+def get_groups():
+    present = {d["simple_group"] for d in store.snapshot()[0]}
+    return jsonify(["Tutti"] + [g for g in bdc.SIMPLE_GROUPS if g in present])
+
+
+@app.route("/api/committees")
+def get_committees():
+    return jsonify(["Tutte"] + store.snapshot()[1])
+
+
+# --------------------------------------------------------------------------
+# GODMODE: AUTENTICAZIONE
+# --------------------------------------------------------------------------
+@app.route("/api/godmode/status", methods=["GET"])
 def godmode_status():
-    return jsonify({'authenticated': bool(session.get('godmode_active'))})
+    return jsonify({"authenticated": bool(session.get("godmode_active")), "enabled": GODMODE_ENABLED})
 
 
-@app.route('/api/godmode/login', methods=['POST'])
+@app.route("/api/godmode/login", methods=["POST"])
 def godmode_login():
+    if not GODMODE_ENABLED:
+        return jsonify({"error": "GodMode non configurata sul server (variabili d'ambiente mancanti)."}), 503
+    ip = request.headers.get("X-Forwarded-For", request.remote_addr or "?").split(",")[0].strip()
+    if _too_many_attempts(ip):
+        return jsonify({"error": "Troppi tentativi. Riprova tra qualche minuto."}), 429
+
     payload = request.get_json(silent=True) or {}
-    username = payload.get('username', '').strip()
-    password = payload.get('password', '')
-
-    if username == GODMODE_USER and check_password_hash(GODMODE_HASH, password):
+    username = str(payload.get("username", "")).strip()
+    password = str(payload.get("password", ""))
+    if _check_credentials(username, password):
+        _login_attempts.pop(ip, None)
         session.clear()
-        session['godmode_active'] = True
+        session["godmode_active"] = True
         session.permanent = True
-        return jsonify({'success': True, 'message': 'GodMode attivata con successo.'})
+        return jsonify({"success": True, "message": "GodMode attivata con successo."})
 
-    return jsonify({'error': 'Credenziali GodMode non valide.'}), 403
+    _login_attempts[ip].append(time.monotonic())
+    return jsonify({"error": "Credenziali GodMode non valide."}), 403
 
 
-@app.route('/api/godmode/logout', methods=['POST'])
+@app.route("/api/godmode/logout", methods=["POST"])
 def godmode_logout():
-    session.pop('godmode_active', None)
-    return jsonify({'success': True})
+    session.pop("godmode_active", None)
+    return jsonify({"success": True})
 
 
-@app.route('/api/godmode/deputy', methods=['PUT'])
+# --------------------------------------------------------------------------
+# GODMODE: MODIFICA SINGOLO DEPUTATO
+# --------------------------------------------------------------------------
+def _text(payload: dict, key: str, default: str = "") -> str:
+    return str(payload.get(key, default) if payload.get(key) is not None else default).strip()[:MAX_FIELD_LEN]
+
+
+def _apply_edit(target: dict, payload: dict, deputies: list[dict]) -> Optional[str]:
+    """Applica il payload al deputato. Restituisce un messaggio d'errore o None."""
+    if "cognome" in payload or "nome" in payload:
+        cognome = _text(payload, "cognome", target["cognome"])
+        nome = _text(payload, "nome", target["nome"])
+        if not cognome:
+            return "Il cognome è obbligatorio."
+        target.update(cognome=cognome, nome=nome, name=f"{cognome} {nome}".strip())
+
+    if "gender" in payload:
+        target["gender"] = "female" if _text(payload, "gender").lower() in ("female", "f", "donna") else "male"
+
+    if "group" in payload or "simple_group" in payload:
+        simple = _text(payload, "simple_group")
+        group = _text(payload, "group") or simple or target["group"]
+        target["group"] = bdc.clean_group_name(group)
+        target["simple_group"] = simple if simple in bdc.SIMPLE_GROUPS else bdc.parse_simple_group(target["group"])
+
+    if "status" in payload:
+        target["status"] = "cessato" if _text(payload, "status") == "cessato" else "in_carica"
+
+    if "seat" in payload:
+        seat = _text(payload, "seat").upper()
+        if seat in ("", "N/D", "ND", "NONE", "NULL"):
+            seat = ND
+        else:
+            if not seat.isdigit():
+                return "Il seggio deve essere un numero (o N/D)."
+            seat = str(int(seat))
+            valid = _valid_seat_ids()
+            if valid and seat not in valid:
+                return f"Il seggio {seat} non esiste nella mappa dell'emiciclo."
+        target["seat"] = seat
+    if target["status"] == "cessato":
+        target["seat"] = ND
+    if target["seat"] != ND:  # libera il seggio se occupato da un altro deputato
+        for other in deputies:
+            if other is not target and other.get("seat") == target["seat"]:
+                other["seat"] = ND
+
+    if "committees" in payload:
+        raw = payload["committees"]
+        items = raw.replace(";", ",").split(",") if isinstance(raw, str) else raw if isinstance(raw, list) else []
+        target["committees"] = bdc.sort_committees(str(c)[:MAX_FIELD_LEN] for c in items)
+
+    if "constituency" in payload:
+        target["constituency"] = _text(payload, "constituency") or ND
+
+    if "photo_url" in payload:
+        url = _text(payload, "photo_url").replace("http://", "https://")
+        if url and not url.startswith("https://"):
+            return "L'URL della foto deve iniziare con https://"
+        target["photo_url"] = url
+    return None
+
+
+@app.route("/api/godmode/deputy", methods=["PUT"])
 @godmode_required
 def godmode_update_deputy():
     payload = request.get_json(silent=True)
-    if not payload:
-        return jsonify({'error': 'Payload JSON mancante.'}), 400
-
-    lookup_key = str(payload.get('lookup_key', '')).strip()
+    if not isinstance(payload, dict):
+        return jsonify({"error": "Payload JSON mancante."}), 400
+    lookup_key = _text(payload, "lookup_key")
     if not lookup_key:
-        return jsonify({'error': 'Identificativo deputato (lookup_key) mancante.'}), 400
+        return jsonify({"error": "Identificativo deputato (lookup_key) mancante."}), 400
 
-    with file_lock:
+    with store.lock:
+        deputies = [dict(d) for d in store.snapshot()[0]]
+        target = next((d for d in deputies if d["id"] == lookup_key), None) \
+            or next((d for d in deputies if d["name"] == lookup_key), None)
+        if target is None:
+            return jsonify({"error": "Deputato non trovato nel database."}), 404
+
+        error = _apply_edit(target, payload, deputies)
+        if error:
+            return jsonify({"error": error}), 400
         try:
-            with open(CACHE_FILE, 'r', encoding='utf-8') as f:
-                cache_data = json.load(f)
-        except Exception as e:
-            logging.error(f"Errore lettura cache in GodMode: {e}")
-            return jsonify({'error': 'Impossibile leggere data_cache.json'}), 500
+            store.save(deputies)
+        except OSError:
+            logger.exception("Errore salvataggio GodMode")
+            return jsonify({"error": "Errore durante il salvataggio su disco."}), 500
 
-        deputies = cache_data.get('deputies', [])
-        all_committees = set(cache_data.get('committees', []))
-
-        target_dep = None
-        old_seat = None
-
-        for idx, d in enumerate(deputies):
-            dep_id = str(d.get('id') or f"dep_{idx}")
-            dep_name = str(d.get('name') or f"{d.get('cognome', '')} {d.get('nome', '')}").strip()
-            if lookup_key in (dep_id, dep_name):
-                target_dep = d
-                target_dep['id'] = dep_id
-                old_seat = str(d.get('seat') or d.get('seggio') or '').strip()
-                break
-
-        if not target_dep:
-            return jsonify({'error': 'Deputato non trovato nel database.'}), 404
-
-        # 1. Cognome e Nome (Formato rigoroso "Cognome Nome" per la ricerca frontend)
-        cognome = str(payload.get('cognome', target_dep.get('cognome', ''))).strip()
-        nome = str(payload.get('nome', target_dep.get('nome', ''))).strip()
-        if cognome or nome:
-            target_dep['cognome'] = cognome
-            target_dep['nome'] = nome
-            full_name = f"{cognome} {nome}".strip()
-            target_dep['name'] = full_name
-            target_dep['full_name'] = full_name
-
-        # 2. Genere ('male' | 'female')
-        if 'gender' in payload or 'sesso' in payload:
-            raw_g = str(payload.get('gender') or payload.get('sesso') or 'male').strip().lower()
-            norm_g = 'female' if raw_g in ('female', 'femmina', 'f', 'donna') else 'male'
-            target_dep['gender'] = norm_g
-            target_dep['genere'] = norm_g
-            target_dep['sesso'] = 'Femmina' if norm_g == 'female' else 'Maschio'
-
-        # 3. Gruppo Parlamentare (Esteso + Semplificato per filtri)
-        if 'group' in payload or 'simple_group' in payload:
-            raw_group = str(payload.get('group') or payload.get('simple_group') or '').strip()
-            simple_grp = str(payload.get('simple_group') or '').strip()
-            if not simple_grp:
-                simple_grp = _parse_simple_group(raw_group)
-            if not raw_group:
-                raw_group = simple_grp
-
-            target_dep['group'] = raw_group
-            target_dep['gruppo'] = raw_group
-            target_dep['simple_group'] = simple_grp
-
-        # 4. Stato Mandato ('in_carica' | 'cessato')
-        if 'status' in payload or 'cessato' in payload:
-            is_cessato = (
-                payload.get('status') == 'cessato'
-                or payload.get('cessato') is True
-                or str(payload.get('cessato')).lower() == 'true'
-            )
-            target_dep['status'] = 'cessato' if is_cessato else 'in_carica'
-            target_dep['cessato'] = is_cessato
-            target_dep['is_cessato'] = is_cessato
-
-        # 5. Seggio nell'Emiciclo (con liberazione automatica se occupato da altro deputato)
-        new_seat = old_seat
-        if 'seat' in payload:
-            raw_seat = str(payload['seat']).strip()
-            if not raw_seat or raw_seat.upper() in ('N/D', 'ND', 'NONE', 'NULL'):
-                new_seat = 'N/D'
-            else:
-                new_seat = raw_seat
-
-            target_dep['seat'] = new_seat
-            target_dep['seggio'] = new_seat
-            target_dep['posto'] = new_seat
-
-            if new_seat != 'N/D':
-                for other in deputies:
-                    if other is not target_dep:
-                        other_seat = str(other.get('seat') or other.get('seggio') or '').strip()
-                        if other_seat == new_seat:
-                            other['seat'] = 'N/D'
-                            other['seggio'] = 'N/D'
-                            other['posto'] = 'N/D'
-
-        # 6. Commissioni
-        if 'committees' in payload:
-            raw_comms = payload['committees']
-            if isinstance(raw_comms, str):
-                comm_list = [c.strip() for c in raw_comms.replace(';', ',').split(',') if c.strip()]
-            elif isinstance(raw_comms, list):
-                comm_list = [str(c).strip() for c in raw_comms if str(c).strip()]
-            else:
-                comm_list = []
-
-            target_dep['committees'] = comm_list
-            target_dep['commissioni'] = comm_list
-            for c in comm_list:
-                all_committees.add(c)
-
-        # 7. Circoscrizione / Collegio
-        if 'constituency' in payload or 'circoscrizione' in payload:
-            col = str(payload.get('constituency') or payload.get('circoscrizione') or 'N/D').strip() or 'N/D'
-            target_dep['constituency'] = col
-            target_dep['circoscrizione'] = col
-            target_dep['collegio'] = col
-
-        # 8. URL Foto
-        if 'photo_url' in payload or 'foto' in payload:
-            foto = str(payload.get('photo_url') or payload.get('foto') or '').strip().replace('http://', 'https://')
-            target_dep['photo_url'] = foto
-            target_dep['foto'] = foto
-            target_dep['image_url'] = foto
-            target_dep['image'] = foto
-
-        cache_data['deputies'] = deputies
-        cache_data['committees'] = sorted(list(all_committees))
-
-        try:
-            atomic_write_json(CACHE_FILE, cache_data)
-
-            # Sincronizza static/seggi.json per aggiornare l'Emiciclo in tempo reale
-            if os.path.exists(SEGGI_FILE):
-                with open(SEGGI_FILE, 'r', encoding='utf-8') as sf:
-                    seggi_data = json.load(sf)
-
-                seggio_code = _map_group_to_seggi_code(target_dep.get('simple_group', 'Gruppo Misto'))
-                is_cessato = target_dep.get('status') == 'cessato'
-
-                for s in seggi_data:
-                    s_id = str(s.get('id', '')).strip()
-                    if old_seat and old_seat != 'N/D' and s_id == old_seat and old_seat != new_seat:
-                        s['vacante'] = True
-                        s['gruppo'] = 'vacante'
-                        s['title'] = s_id
-                    if new_seat and new_seat != 'N/D' and s_id == new_seat:
-                        s['vacante'] = is_cessato
-                        s['gruppo'] = 'vacante' if is_cessato else seggio_code
-                        s['title'] = f"{s_id} - {target_dep.get('name', '').upper()} {seggio_code}"
-
-                atomic_write_json(SEGGI_FILE, seggi_data)
-
-            return jsonify({
-                'success': True,
-                'message': f"Attributi di {target_dep.get('name')} salvati con successo!",
-                'deputy': target_dep,
-                'committees': cache_data['committees']
-            })
-        except Exception as e:
-            logging.error(f"Errore salvataggio GodMode: {e}", exc_info=True)
-            return jsonify({'error': 'Errore durante il salvataggio su disco.'}), 500
+    return jsonify({
+        "success": True,
+        "message": f"Attributi di {target['name']} salvati con successo!",
+        "deputy": target,
+    })
 
 
-@app.route('/api/update_cache', methods=['POST'])
+# --------------------------------------------------------------------------
+# GODMODE: AGGIORNAMENTO DATABASE (upload manuale o download automatico)
+# --------------------------------------------------------------------------
+@app.route("/api/update_cache", methods=["POST"])
 @godmode_required
 def update_cache():
-    if 'open_data' not in request.files or 'emiciclo_data' not in request.files:
-        return jsonify({'error': 'File mancanti nella richiesta.'}), 400
+    open_data_file = request.files.get("open_data")
+    emiciclo_file = request.files.get("emiciclo_data")
+    if not open_data_file or not open_data_file.filename:
+        return jsonify({"error": "Seleziona il file Open Data (JSON/CSV della query SPARQL)."}), 400
+    if _ext(open_data_file.filename) not in ALLOWED_OPEN_DATA_EXT:
+        return jsonify({"error": "Il file Open Data deve essere .json o .csv."}), 415
+    has_emiciclo = bool(emiciclo_file and emiciclo_file.filename)
+    if has_emiciclo and _ext(emiciclo_file.filename) not in ALLOWED_EMICICLO_EXT:
+        return jsonify({"error": "Il file Emiciclo deve essere .html, .htm, .svg o .json."}), 415
 
-    open_data_file = request.files['open_data']
-    emiciclo_file = request.files['emiciclo_data']
-
-    if not open_data_file.filename or not emiciclo_file.filename:
-        return jsonify({'error': 'Nessun file selezionato.'}), 400
-
-    if not (allowed_file(open_data_file.filename) and allowed_file(emiciclo_file.filename)):
-        return jsonify({'error': 'Estensione file non consentita.'}), 415
-
-    with tempfile.TemporaryDirectory() as temp_dir:
-        open_data_path = os.path.join(temp_dir, secure_filename(open_data_file.filename))
-        emiciclo_path = os.path.join(temp_dir, secure_filename(emiciclo_file.filename))
-
+    with tempfile.TemporaryDirectory() as tmp:
+        od_path = os.path.join(tmp, "open_data")
+        open_data_file.save(od_path)
+        em_text = None
+        if has_emiciclo:
+            em_path = os.path.join(tmp, "emiciclo")
+            emiciclo_file.save(em_path)
+            em_text = bdc.read_text_file(em_path)
         try:
-            open_data_file.save(open_data_path)
-            emiciclo_file.save(emiciclo_path)
+            with store.lock:
+                summary = bdc.update_from_texts(bdc.read_text_file(od_path), em_text, CACHE_FILE, SEGGI_FILE)
+        except bdc.DataFormatError as e:
+            return jsonify({"error": str(e)}), 422
+        except Exception:
+            logger.exception("Errore generazione cache")
+            return jsonify({"error": "Errore interno nell'elaborazione dei file."}), 500
 
-            deputati_data = process_open_data(open_data_path)
-            emiciclo_layout = process_emiciclo(emiciclo_path)
-
-            with file_lock:
-                build_final_cache(deputati_data, emiciclo_layout, CACHE_FILE)
-
-            return jsonify({
-                'success': True,
-                'message': 'Cache rigenerata e salvata con successo sul server.'
-            }), 200
-        except Exception as e:
-            logging.error(f"Errore generazione cache: {str(e)}", exc_info=True)
-            return jsonify({'error': "Errore nell'elaborazione dei file forniti."}), 500
+    return jsonify({"success": True, "message": _summary_message(summary), "summary": summary})
 
 
-if __name__ == '__main__':
+def _summary_message(summary: dict) -> str:
+    msg = (f"Cache aggiornata: {summary['deputati_in_carica']} deputati in carica, "
+           f"{summary['con_seggio']} con seggio.")
+    if summary["senza_seggio"]:
+        msg += f" Senza seggio: {', '.join(summary['senza_seggio'][:10])}"
+        if len(summary["senza_seggio"]) > 10:
+            msg += f" e altri {len(summary['senza_seggio']) - 10}"
+        msg += "."
+    if summary.get("avviso"):
+        msg += " " + summary["avviso"]
+    return msg
+
+
+def _write_status(status: dict) -> None:
+    status["timestamp"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    bdc.atomic_write_json(UPDATE_STATUS_FILE, status)
+
+
+def _read_status() -> dict:
+    try:
+        with open(UPDATE_STATUS_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {"state": "idle"}
+
+
+_auto_update_lock = threading.Lock()
+
+
+def _update_running_elsewhere() -> bool:
+    """Con più worker gunicorn il lock in memoria non basta: controlliamo anche il file di stato (max 10 min)."""
+    if _read_status().get("state") != "running":
+        return False
+    try:
+        return time.time() - os.path.getmtime(UPDATE_STATUS_FILE) < 600
+    except OSError:
+        return False
+
+
+def _run_auto_update() -> None:
+    try:
+        with store.lock:
+            summary = bdc.auto_update(CACHE_FILE, SEGGI_FILE)
+        _write_status({"state": "done", "message": _summary_message(summary), "summary": summary})
+    except Exception as e:
+        logger.exception("Aggiornamento automatico fallito")
+        _write_status({"state": "error", "message": f"Aggiornamento automatico fallito: {e}"})
+    finally:
+        _auto_update_lock.release()
+
+
+@app.route("/api/godmode/auto_update", methods=["GET", "POST"])
+@godmode_required
+def godmode_auto_update():
+    if request.method == "GET":
+        return jsonify(_read_status())
+    if _update_running_elsewhere() or not _auto_update_lock.acquire(blocking=False):
+        return jsonify({"error": "Aggiornamento già in corso."}), 409
+    _write_status({"state": "running", "message": "Download dai server della Camera in corso..."})
+    threading.Thread(target=_run_auto_update, daemon=True).start()
+    return jsonify({"success": True, "state": "running"}), 202
+
+
+@app.errorhandler(413)
+def too_large(_e):
+    return jsonify({"error": "File troppo grande (massimo 15 MB)."}), 413
+
+
+if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
-    app.run(host='0.0.0.0', port=port, debug=True)
+    app.run(host="0.0.0.0", port=port, debug=os.environ.get("FLASK_DEBUG") == "1")

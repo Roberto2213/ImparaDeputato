@@ -1,1 +1,1 @@
-web: gunicorn training_app:app
+web: gunicorn training_app:app --timeout 180

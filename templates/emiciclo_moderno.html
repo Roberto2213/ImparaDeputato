@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Emiciclo Universale</title>
-    <script src="https://unpkg.com/@panzoom/panzoom@4.5.1/dist/panzoom.min.js"></script>
+    <script src="/static/vendor/panzoom.min.js"></script>
 
     <style>
         :root {
@@ -234,7 +234,7 @@
                 initPanzoom();
                 
                 document.getElementById('loading').style.display = 'none';
-                window.parent.postMessage({ type: 'iframeReady' }, '*');
+                window.parent.postMessage({ type: 'iframeReady' }, window.location.origin);
 
                 if (HIGHLIGHT_ID) highlightSeat(HIGHLIGHT_ID);
 
@@ -285,12 +285,12 @@
             if (MODE === 'quiz') {
                 document.querySelectorAll('.seat-group.active').forEach(el => el.classList.remove('active'));
                 document.getElementById('seat-group-' + seat.id).classList.add('active');
-                window.parent.postMessage({ type: 'seatClick', seat: seat.id }, '*');
+                window.parent.postMessage({ type: 'seatClick', seat: seat.id }, window.location.origin);
             } 
             else if (MODE === 'default') {
                 document.querySelectorAll('.seat-group.active').forEach(el => el.classList.remove('active'));
                 document.getElementById('seat-group-' + seat.id).classList.add('active');
-                window.parent.postMessage({ type: 'mapSeatClick', seat: seat.id }, '*');
+                window.parent.postMessage({ type: 'mapSeatClick', seat: seat.id }, window.location.origin);
             }
         }
 
@@ -337,7 +337,8 @@
         }
 
         window.addEventListener('message', function(event) {
-            const data = event.data;
+            if (event.origin !== window.location.origin) return;
+            const data = event.data || {};
             if (data.type === 'setTheme') document.documentElement.setAttribute('data-theme', data.theme);
             
             if (data.type === 'showAnswer' && MODE === 'quiz') {
@@ -391,6 +392,11 @@
         }
 
         function initPanzoom() {
+            // Senza la libreria (file non caricato) la mappa resta comunque utilizzabile, solo senza zoom.
+            if (typeof Panzoom !== 'function') {
+                console.warn('Panzoom non disponibile: zoom disattivato.');
+                return;
+            }
             const elem = document.getElementById('panzoom-element');
             const options = { maxScale: 8, minScale: 0.1, contain: false, canvas: true, touchAction: 'none' };
             if(MODE === 'embed') options.disablePan = true; 

@@ -22,12 +22,12 @@
 Ecco una panoramica dei file principali presenti nella repository:
 
   * `training_app.py`: L'applicazione principale Flask che gestisce il server web e le rotte.
-  * `build_data_cache.py` & `convert_to_json.py`: Script di utilità per elaborare i dati grezzi (CSV) e creare la cache JSON (`data_cache.json`) utilizzata dall'app.
+  * `build_data_cache.py`: download/parsing dei dati della Camera (SPARQL JSON/CSV, pagina emiciclo HTML/SVG/JSON), abbinamento deputato-seggio e generazione di `data_cache.json` e `static/seggi.json`.
   * `templates/`: Contiene i file HTML per l'interfaccia utente (es. `training.html`, `emiciclo_moderno.html`).
   * `static/`:
       * `audio/`: Effetti sonori (buzzer, correct, incorrect).
-      * `css/`: Fogli di stile per l'emiciclo e l'interfaccia di training.
-      * `js/`: Logica del gioco (`training_logic.js`) e service worker.
+      * `training_styles.css`, `training_logic.js`: interfaccia e logica del gioco.
+      * `vendor/`: librerie incluse localmente (Panzoom) per funzionare anche offline.
   * `data_cache.json` & `seggi.json`: Database locale dei deputati e delle posizioni dei seggi.
 
 ## 🚀 Installazione e Avvio Locale
@@ -54,21 +54,37 @@ Per eseguire il progetto in locale, assicurati di avere Python installato.
     pip install -r requirements.txt
     ```
 
-4.  **Prepara i dati (se necessario):**
-    Se `data_cache.json` non è aggiornato, puoi rigenerarlo:
+4.  **Configura la GodMode (area amministratore):**
+    Le credenziali si leggono **solo** da variabili d'ambiente (nessuna password nel codice):
 
     ```bash
-    python build_data_cache.py
+    export FLASK_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+    export GODMODE_USER="il_tuo_utente"
+    export GODMODE_PASSWORD_HASH="$(python -c "from werkzeug.security import generate_password_hash as g; print(g('LA_TUA_PASSWORD'))")"
     ```
 
-5.  **Avvia l'applicazione:**
+    Senza queste variabili l'app funziona, ma la GodMode resta disattivata.
+
+5.  **Aggiorna i dati (se necessario):**
 
     ```bash
-    python training_app.py
+    python build_data_cache.py                                   # download automatico da dati.camera.it e camera.it
+    python build_data_cache.py --open-data query.json --emiciclo deputati.html   # da file scaricati a mano
+    python build_data_cache.py --sync-seggi                      # riallinea solo la mappa (static/seggi.json)
     ```
 
-6.  **Apri il browser:**
-    L'applicazione sarà solitamente accessibile all'indirizzo `http://127.0.0.1:5000`.
+    Lo stesso aggiornamento è disponibile in GodMode ("Aggiorna automaticamente" o caricamento manuale dei file).
+    Ogni aggiornamento rigenera anche `static/seggi.json`, mantiene i seggi esistenti se la pagina emiciclo non è disponibile
+    e conserva come "cessati" i deputati non più in carica.
+
+6.  **Avvia l'applicazione:**
+
+    ```bash
+    python training_app.py          # FLASK_DEBUG=1 per la modalità debug
+    ```
+
+7.  **Apri il browser:**
+    L'applicazione sarà accessibile all'indirizzo `http://127.0.0.1:5000`.
 
 ## ☁️ Deployment
 
@@ -76,14 +92,15 @@ Il progetto include un `Procfile`, rendendolo pronto per il deploy su piattaform
 
 1.  Installa la Heroku CLI.
 2.  Crea una nuova app su Heroku.
-3.  Collega la repository ed esegui il push:
+3.  Imposta le variabili d'ambiente (`heroku config:set FLASK_SECRET_KEY=... GODMODE_USER=... GODMODE_PASSWORD_HASH=... SESSION_COOKIE_SECURE=1`).
+4.  Collega la repository ed esegui il push:
     ```bash
     git push heroku main
     ```
 
 ## 📄 Licenza
 
-Vedi il file [LICENSE](https://www.google.com/search?q=LICENSE) per maggiori dettagli sui diritti di utilizzo.
+Vedi il file [LICENSE](LICENSE) per maggiori dettagli sui diritti di utilizzo.
 
 ## 🤝 Contribuire
 

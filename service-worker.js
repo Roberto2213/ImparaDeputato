@@ -1,65 +1,107 @@
-// Cambia questo nome ogni volta che fai un grosso aggiornamento (es. v3, v4, ecc.)
-const CACHE_NAME = 'impara-deputato-v2';
+// Incrementa la versione a ogni modifica di questo file: le vecchie cache dell'app vengono eliminate.
+// La cache delle foto NON dipende dalla versione, così le foto scaricate per l'offline restano.
+const APP_CACHE = 'impara-deputato-app-v3';
+const PHOTO_CACHE = 'impara-deputato-photos';
 
-// File base da mettere in cache (le foto verranno gestite a parte)
-const urlsToCache = [
+const APP_SHELL = [
   '/',
+  '/emiciclo',
   '/static/training_styles.css',
   '/static/training_logic.js',
-  '/static/manifest.json'
+  '/static/manifest.json',
+  '/static/seggi.json',
+  '/static/vendor/panzoom.min.js',
+  '/static/audio/correct.wav',
+  '/static/audio/incorrect.wav',
+  '/static/audio/round_start.wav',
+  '/static/icons/icon-192x192.png'
 ];
 
-// 1. FASE DI INSTALLAZIONE
+const PHOTO_HOSTS = ['documenti.camera.it'];
+const CDN_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
+
 self.addEventListener('install', event => {
-  // L'ISTRUZIONE MAGICA: Forza il nuovo Service Worker a prendere il controllo SUBITO,
-  // senza aspettare che l'utente chiuda tutte le schede del browser.
-  self.skipWaiting(); 
-  
   event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then(cache => {
-        console.log('Cache aperta');
-        return cache.addAll(urlsToCache);
-      })
+    caches.open(APP_CACHE)
+      // un singolo file mancante non deve bloccare l'installazione
+      .then(cache => Promise.allSettled(APP_SHELL.map(url => cache.add(url))))
+      .then(() => self.skipWaiting())
   );
 });
 
-// 2. FASE DI ATTIVAZIONE (Pulizia vecchia roba)
 self.addEventListener('activate', event => {
   event.waitUntil(
-    caches.keys().then(cacheNames => {
-      return Promise.all(
-        cacheNames.map(cacheName => {
-          // Se trova una cache vecchia (es. v1), la ELIMINA senza pietà
-          if (cacheName !== CACHE_NAME) {
-            console.log('Eliminazione vecchia cache:', cacheName);
-            return caches.delete(cacheName);
-          }
-        })
-      );
-    }).then(() => self.clients.claim()) // Prende il controllo immediato della pagina aperta
+    caches.keys()
+      .then(names => Promise.all(
+        names.filter(n => n !== APP_CACHE && n !== PHOTO_CACHE).map(n => caches.delete(n))
+      ))
+      .then(() => self.clients.claim())
   );
 });
 
-// 3. FASE DI RECUPERO DATI (Network First, fallback to Cache)
+// Il parametro anti-cache "t" non deve creare una voce di cache nuova a ogni richiesta.
+function cacheKey(request) {
+  const url = new URL(request.url);
+  url.searchParams.delete('t');
+  return url.toString();
+}
+
+async function networkFirst(request) {
+  const cache = await caches.open(APP_CACHE);
+  const key = cacheKey(request);
+  try {
+    const response = await fetch(request);
+    if (response.ok) cache.put(key, response.clone());
+    return response;
+  } catch (err) {
+    const cached = await cache.match(key) || await cache.match(request, { ignoreSearch: true });
+    if (cached) return cached;
+    if (request.mode === 'navigate') {
+      const home = await cache.match('/');
+      if (home) return home;
+    }
+    throw err;
+  }
+}
+
+async function staleWhileRevalidate(request, cacheName) {
+  const cache = await caches.open(cacheName);
+  const cached = await cache.match(request, { ignoreSearch: true });
+  const network = fetch(request)
+    .then(response => {
+      if (response.ok || response.type === 'opaque') cache.put(request, response.clone());
+      return response;
+    })
+    .catch(() => cached);
+  return cached || network;
+}
+
+async function cacheFirst(request, cacheName) {
+  const cache = await caches.open(cacheName);
+  const cached = await cache.match(request.url);
+  if (cached) return cached;
+  const response = await fetch(request);
+  // Le foto della Camera arrivano come risposte "opache" (cross-origin senza CORS): vanno salvate comunque.
+  if (response.ok || response.type === 'opaque') cache.put(request.url, response.clone());
+  return response;
+}
+
 self.addEventListener('fetch', event => {
-  // Per i file di sistema (HTML, CSS, JS), proviamo PRIMA a scaricarli da internet (Network First)
-  // Così l'utente ha sempre l'ultima versione. Se è offline, usiamo la cache.
-  event.respondWith(
-    fetch(event.request)
-      .then(response => {
-        // Se la richiesta va a buon fine, aggiorniamo la cache silenziosamente
-        if (response && response.status === 200 && response.type === 'basic') {
-            const responseToCache = response.clone();
-            caches.open(CACHE_NAME).then(cache => {
-              cache.put(event.request, responseToCache);
-            });
-        }
-        return response;
-      })
-      .catch(() => {
-        // Se l'utente è offline, peschiamo dalla cache
-        return caches.match(event.request);
-      })
-  );
+  const request = event.request;
+  if (request.method !== 'GET') return;
+  const url = new URL(request.url);
+
+  if (PHOTO_HOSTS.includes(url.hostname)) {
+    event.respondWith(cacheFirst(request, PHOTO_CACHE));
+    return;
+  }
+  if (CDN_HOSTS.includes(url.hostname)) {
+    event.respondWith(staleWhileRevalidate(request, APP_CACHE));
+    return;
+  }
+  if (url.origin !== self.location.origin) return;
+
+  // File dell'app e dati (modificabili da GodMode): sempre dalla rete se online,
+  // così ogni aggiornamento è visibile subito; la cache serve solo offline.
+  event.respondWith(networkFirst(request));
 });
