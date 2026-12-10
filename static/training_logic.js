@@ -19,10 +19,10 @@ themeToggle.addEventListener('click', () => {
     const quizEmicicloIframe = document.getElementById('quiz-emiciclo-iframe');
     const emicicloViewIframe = document.getElementById('emiciclo-view-iframe');
     if (quizEmicicloIframe && quizEmicicloIframe.contentWindow) {
-        quizEmicicloIframe.contentWindow.postMessage({ type: 'setTheme', theme: next }, '*');
+        quizEmicicloIframe.contentWindow.postMessage({ type: 'setTheme', theme: next }, window.location.origin);
     }
     if (emicicloViewIframe && emicicloViewIframe.contentWindow) {
-        emicicloViewIframe.contentWindow.postMessage({ type: 'setTheme', theme: next }, '*');
+        emicicloViewIframe.contentWindow.postMessage({ type: 'setTheme', theme: next }, window.location.origin);
     }
 });
 
@@ -174,13 +174,64 @@ document.addEventListener('DOMContentLoaded', () => {
     const audioIncorrect = document.getElementById('audio-incorrect');
     const audioStart = document.getElementById('audio-start');
 
+    // ==========================================
+    // UTILITÀ
+    // ==========================================
+    const PHOTO_CACHE = 'impara-deputato-photos';
+
+    function escapeHtml(value) {
+        return String(value ?? '').replace(/[&<>"']/g, ch => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[ch]));
+    }
+
+    /** Popola una <select> via DOM: niente problemi con virgolette/apostrofi nei valori. */
+    function fillSelect(select, values, placeholder = null) {
+        const previous = select.value;
+        select.replaceChildren();
+        if (placeholder !== null) select.add(new Option(placeholder, ''));
+        values.forEach(v => select.add(new Option(v, v)));
+        if ([...select.options].some(o => o.value === previous)) select.value = previous;
+    }
+
+    async function fetchJson(url, options) {
+        const res = await fetch(url, options);
+        let data = null;
+        try { data = await res.json(); } catch { /* risposta non JSON */ }
+        if (!res.ok) {
+            const err = new Error((data && data.error) || `Errore HTTP ${res.status}`);
+            err.status = res.status;
+            throw err;
+        }
+        return data;
+    }
+
+    function normalizeText(str) {
+        return String(str || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    }
+
+    function levenshtein(a, b) {
+        const dp = Array.from({ length: b.length + 1 }, (_, i) => i);
+        for (let i = 1; i <= a.length; i++) {
+            let prev = dp[0];
+            dp[0] = i;
+            for (let j = 1; j <= b.length; j++) {
+                const tmp = dp[j];
+                dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+                prev = tmp;
+            }
+        }
+        return dp[b.length];
+    }
+
     // State variables
     let allDeputies = [];
     let allGroups = [];
     let allGroupsNoTutti = [];
     let sessionDeputies = [];
     let sessionResults = [];
-    let customDeputyList = [];
+    const customDeputyIds = new Set();
+    const getCustomDeputies = () => allDeputies.filter(d => customDeputyIds.has(d.id));
     let currentQuestionIndex = 0;
     let score = 0;
     let totalRounds = 10;
@@ -189,6 +240,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let currentGameMode = 'classic';
     let sessionGroupFilter = 'Tutti';
     let iframeReady = false;
+    let awaitingSeatClick = false;
     let seggiData = [];
     let isGodMode = false;
     let currentlyOpenDeputy = null;
@@ -198,8 +250,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // ==========================================
     async function checkGodModeStatus() {
         try {
-            const res = await fetch('/api/godmode/status');
-            const data = await res.json();
+            const data = await fetchJson('/api/godmode/status');
             applyGodModeState(Boolean(data.authenticated));
         } catch (err) {
             console.error('Errore verifica stato GodMode:', err);
@@ -264,26 +315,25 @@ document.addEventListener('DOMContentLoaded', () => {
             const password = document.getElementById('gm-password').value;
 
             try {
-                const res = await fetch('/api/godmode/login', {
+                await fetchJson('/api/godmode/login', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ username, password })
                 });
-                const data = await res.json();
-                if (res.ok && data.success) {
-                    document.getElementById('gm-password').value = '';
-                    applyGodModeState(true);
-                } else {
-                    gmLoginError.textContent = data.error || 'Credenziali non valide.';
-                }
+                document.getElementById('gm-password').value = '';
+                applyGodModeState(true);
             } catch (err) {
-                gmLoginError.textContent = 'Errore di connessione al server.';
+                gmLoginError.textContent = err.status ? err.message : 'Errore di connessione al server.';
             }
         });
     }
 
     async function handleGodModeLogout() {
-        await fetch('/api/godmode/logout', { method: 'POST' });
+        try {
+            await fetch('/api/godmode/logout', { method: 'POST' });
+        } catch (err) {
+            console.error('Logout GodMode non riuscito:', err);
+        }
         applyGodModeState(false);
         gmOverlay.classList.add('hidden');
     }
@@ -356,54 +406,30 @@ document.addEventListener('DOMContentLoaded', () => {
             };
 
             try {
-                const res = await fetch('/api/godmode/deputy', {
+                const data = await fetchJson('/api/godmode/deputy', {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(payload)
                 });
-                const data = await res.json();
 
-                if (res.ok && data.success) {
-                    modalGmFeedback.style.color = '#10b981';
-                    modalGmFeedback.textContent = '✅ ' + data.message;
+                // Ricarica i dati freschi dal backend senza perdere la schermata di ricerca
+                await loadData();
+                renderSelectionList();
 
-                    // Ricarica i dati freschi dal backend senza perdere la schermata di ricerca
-                    await fetchSeggiData();
-                    const [deputiesRes, groupsRes, committeesRes] = await Promise.all([
-                        fetch('/api/deputies'),
-                        fetch('/api/groups'),
-                        fetch('/api/committees')
-                    ]);
-                    allDeputies = await deputiesRes.json();
-                    allGroups = await groupsRes.json();
-                    const committees = await committeesRes.json();
+                const updatedDep = allDeputies.find(d => d.id === data.deputy.id);
+                if (updatedDep) showDeputyDetails(updatedDep);
+                modalGmFeedback.style.color = '#10b981';
+                modalGmFeedback.textContent = '✅ ' + data.message;
 
-                    refreshFilterDropdowns(allGroups, committees);
-                    updateDeputyCount();
-                    renderSearchResults();
-                    renderSelectionList();
-
-                    // Aggiorna la scheda modale aperta in tempo reale
-                    const updatedDep = allDeputies.find(d => d.id === data.deputy.id || d.name === data.deputy.name);
-                    if (updatedDep) {
-                        showDeputyDetails(updatedDep);
-                        modalGmFeedback.style.color = '#10b981';
-                        modalGmFeedback.textContent = '✅ Dati salvati e sincronizzati!';
-                    }
-
-                    // Se la mappa Emiciclo generale è aperta sotto, la aggiorna
-                    if (!emicicloViewOverlay.classList.contains('hidden')) {
-                        const theme = html.getAttribute('data-theme') || 'light';
-                        emicicloViewIframe.src = `/emiciclo?mode=default&theme=${theme}&t=${Date.now()}`;
-                    }
-                } else {
-                    modalGmFeedback.style.color = '#ef4444';
-                    modalGmFeedback.textContent = '❌ ' + (data.error || 'Errore durante il salvataggio.');
+                // Se la mappa Emiciclo generale è aperta sotto, la aggiorna
+                if (!emicicloViewOverlay.classList.contains('hidden')) {
+                    const theme = html.getAttribute('data-theme') || 'light';
+                    emicicloViewIframe.src = `/emiciclo?mode=default&theme=${theme}&t=${Date.now()}`;
                 }
             } catch (err) {
                 console.error(err);
                 modalGmFeedback.style.color = '#ef4444';
-                modalGmFeedback.textContent = '❌ Errore di rete durante il salvataggio.';
+                modalGmFeedback.textContent = '❌ ' + (err.status ? err.message : 'Errore di rete durante il salvataggio.');
             } finally {
                 saveBtn.disabled = false;
             }
@@ -411,35 +437,10 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function refreshFilterDropdowns(groups, committees) {
-        const prevGroup = groupSelect.value;
-        const prevSearchGroup = searchGruppoSelect.value;
-        const prevSelectGroup = selectGruppoSelect.value;
-
-        const prevComm = committeeSelect.value;
-        const prevSearchComm = searchCommitteeSelect.value;
-        const prevSelectComm = selectCommitteeSelect.value;
-
         allGroupsNoTutti = groups.filter(g => g !== 'Tutti');
-        const groupOptionsHTML = groups.map(g => `<option value="${g}">${g}</option>`).join('');
-        groupSelect.innerHTML = groupOptionsHTML;
-        searchGruppoSelect.innerHTML = groupOptionsHTML;
-        selectGruppoSelect.innerHTML = groupOptionsHTML;
-
-        groupGuessSelect.innerHTML = `<option value="">Seleziona un gruppo...</option>` +
-            allGroupsNoTutti.map(g => `<option value="${g}">${g}</option>`).join('');
-
-        const committeeOptionsHTML = committees.map(c => `<option value="${c}">${c}</option>`).join('');
-        committeeSelect.innerHTML = committeeOptionsHTML;
-        searchCommitteeSelect.innerHTML = committeeOptionsHTML;
-        selectCommitteeSelect.innerHTML = committeeOptionsHTML;
-
-        if (groups.includes(prevGroup)) groupSelect.value = prevGroup;
-        if (groups.includes(prevSearchGroup)) searchGruppoSelect.value = prevSearchGroup;
-        if (groups.includes(prevSelectGroup)) selectGruppoSelect.value = prevSelectGroup;
-
-        if (committees.includes(prevComm)) committeeSelect.value = prevComm;
-        if (committees.includes(prevSearchComm)) searchCommitteeSelect.value = prevSearchComm;
-        if (committees.includes(prevSelectComm)) selectCommitteeSelect.value = prevSelectComm;
+        [groupSelect, searchGruppoSelect, selectGruppoSelect].forEach(sel => fillSelect(sel, groups));
+        fillSelect(groupGuessSelect, allGroupsNoTutti, 'Seleziona un gruppo...');
+        [committeeSelect, searchCommitteeSelect, selectCommitteeSelect].forEach(sel => fillSelect(sel, committees));
     }
 
     // ==========================================
@@ -473,33 +474,33 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function fetchSeggiData() {
         try {
-            const res = await fetch('/static/seggi.json?t=' + Date.now());
-            seggiData = await res.json();
+            seggiData = await fetchJson('/static/seggi.json?t=' + Date.now());
         } catch (e) {
-            console.error("Errore nel caricamento dei seggi:", e);
+            console.error('Errore nel caricamento dei seggi:', e);
+            seggiData = [];
         }
     }
 
-    async function initialize() {
-        await fetchSeggiData();
-        const [deputiesRes, groupsRes, committeesRes] = await Promise.all([
-            fetch('/api/deputies'),
-            fetch('/api/groups'),
-            fetch('/api/committees')
+    async function loadData() {
+        const [deputies, groups, committees] = await Promise.all([
+            fetchJson('/api/deputies'),
+            fetchJson('/api/groups'),
+            fetchJson('/api/committees'),
+            fetchSeggiData()
         ]);
-        allDeputies = await deputiesRes.json();
-        allGroups = await groupsRes.json();
-        const committees = await committeesRes.json();
+        allDeputies = Array.isArray(deputies) ? deputies : [];
+        allGroups = Array.isArray(groups) ? groups : ['Tutti'];
+        refreshFilterDropdowns(allGroups, Array.isArray(committees) ? committees : ['Tutte']);
+        // rimuove dalla selezione manuale eventuali deputati non più presenti
+        const ids = new Set(allDeputies.map(d => d.id));
+        [...customDeputyIds].forEach(id => { if (!ids.has(id)) customDeputyIds.delete(id); });
+        updateDeputyCount();
+        renderSearchResults();
+    }
 
-        refreshFilterDropdowns(allGroups, committees);
-
+    async function initialize() {
         committeeSelect.addEventListener('change', updateDeputyCount);
         groupSelect.addEventListener('change', updateDeputyCount);
-        updateDeputyCount();
-
-        await checkGodModeStatus();
-        renderSearchResults();
-
         deputySourceSelect.addEventListener('change', toggleDeputySourceControls);
         openSelectionModalBtn.addEventListener('click', showSelectionScreen);
         selectionDoneBtn.addEventListener('click', hideSelectionScreen);
@@ -508,10 +509,19 @@ document.addEventListener('DOMContentLoaded', () => {
         selectNomeInput.addEventListener('input', renderSelectionList);
         selectGruppoSelect.addEventListener('change', renderSelectionList);
         selectCommitteeSelect.addEventListener('change', renderSelectionList);
-        selectShowCessati.addEventListener('input', renderSelectionList);
+        selectShowCessati.addEventListener('change', renderSelectionList);
 
         selectionSelectAllVisibleBtn.addEventListener('click', selectAllVisible);
         selectionDeselectAllVisibleBtn.addEventListener('click', deselectAllVisible);
+
+        deputyCountInfo.textContent = 'Caricamento deputati...';
+        try {
+            await loadData();
+        } catch (err) {
+            console.error('Errore caricamento dati:', err);
+            deputyCountInfo.textContent = '⚠️ Impossibile caricare i deputati. Controlla la connessione e ricarica la pagina.';
+        }
+        await checkGodModeStatus();
     }
 
     function updateDeputyCount() {
@@ -565,7 +575,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function hideSelectionScreen() {
         selectionScreen.classList.add('hidden');
         setupScreen.classList.remove('hidden');
-        selectedCountInfo.textContent = `${customDeputyList.length} deputati selezionati`;
+        selectedCountInfo.textContent = `${customDeputyIds.size} deputati selezionati`;
     }
 
     function extractCognomeNome(deputy) {
@@ -582,24 +592,39 @@ document.addEventListener('DOMContentLoaded', () => {
         };
     }
 
+    function filterDeputies({ cognomeFilter, nomeFilter, gruppoFilter, committeeFilter, showCessati }) {
+        return allDeputies.filter(deputy => {
+            const { cognome, nome } = extractCognomeNome(deputy);
+            return normalizeText(cognome).includes(cognomeFilter)
+                && normalizeText(nome).includes(nomeFilter)
+                && (!gruppoFilter || gruppoFilter === 'Tutti' || deputy.simple_group === gruppoFilter)
+                && (!committeeFilter || committeeFilter === 'Tutte' || (deputy.committees || []).includes(committeeFilter))
+                && (showCessati || deputy.status !== 'cessato');
+        });
+    }
+
+    function deputyListItemHTML(deputy, extraLine = '', badge = '') {
+        const statusTag = deputy.status === 'cessato' ? ' <span class="status-tag">(Cessato)</span>' : '';
+        return `
+            <img src="${escapeHtml(deputy.photo_url)}" class="result-thumb" alt="${escapeHtml(deputy.name)}" loading="lazy">
+            <div class="result-info">
+                <div class="name">${escapeHtml(deputy.name)}${statusTag}</div>
+                <div class="group">${escapeHtml(deputy.group)}${extraLine}</div>
+            </div>
+            ${badge}
+        `;
+    }
+
     function renderSelectionList() {
-        const cognomeFilter = selectCognomeInput.value.toLowerCase().trim();
-        const nomeFilter = selectNomeInput.value.toLowerCase().trim();
+        const cognomeFilter = normalizeText(selectCognomeInput.value).trim();
+        const nomeFilter = normalizeText(selectNomeInput.value).trim();
         const gruppoFilter = selectGruppoSelect.value;
         const committeeFilter = selectCommitteeSelect.value;
         const showCessati = selectShowCessati.checked;
 
         selectionResultsContainer.innerHTML = '';
 
-        const filteredDeputies = allDeputies.filter(deputy => {
-            const { cognome, nome } = extractCognomeNome(deputy);
-            const matchCognome = cognome.startsWith(cognomeFilter) || cognome.includes(cognomeFilter);
-            const matchNome = nome.startsWith(nomeFilter) || nome.includes(nomeFilter);
-            const matchGruppo = (gruppoFilter === 'Tutti') || (deputy.simple_group === gruppoFilter);
-            const matchCommittee = (committeeFilter === 'Tutte') || (deputy.committees && deputy.committees.includes(committeeFilter));
-            const matchStatus = showCessati || deputy.status !== 'cessato';
-            return matchCognome && matchNome && matchGruppo && matchCommittee && matchStatus;
-        });
+        const filteredDeputies = filterDeputies({ cognomeFilter, nomeFilter, gruppoFilter, committeeFilter, showCessati });
 
         if (filteredDeputies.length === 0) {
             selectionResultsContainer.innerHTML = `<p id="no-results-text">Nessun deputato trovato.</p>`;
@@ -609,79 +634,52 @@ document.addEventListener('DOMContentLoaded', () => {
         filteredDeputies.forEach(deputy => {
             const item = document.createElement('div');
             item.className = 'selection-result-item';
-            item.setAttribute('data-deputy-name', deputy.name);
-
-            if (customDeputyList.some(d => d.name === deputy.name)) {
-                item.classList.add('selected');
-            }
-
-            const statusTag = deputy.status === 'cessato' ? ' <span class="status-tag">(Cessato)</span>' : '';
-            item.innerHTML = `
-                <img src="${deputy.photo_url}" class="result-thumb" alt="${deputy.name}">
-                <div class="result-info">
-                    <div class="name">${deputy.name}${statusTag}</div>
-                    <div class="group">${deputy.group}</div>
-                </div>
-            `;
+            item.dataset.deputyId = deputy.id;
+            item.classList.toggle('selected', customDeputyIds.has(deputy.id));
+            item.innerHTML = deputyListItemHTML(deputy);
             item.addEventListener('click', () => toggleDeputySelection(deputy, item));
             selectionResultsContainer.appendChild(item);
         });
     }
 
     function toggleDeputySelection(deputy, itemElement) {
-        const index = customDeputyList.findIndex(d => d.name === deputy.name);
-        if (index > -1) {
-            customDeputyList.splice(index, 1);
-            itemElement.classList.remove('selected');
-        } else {
-            customDeputyList.push(deputy);
-            itemElement.classList.add('selected');
-        }
+        if (customDeputyIds.has(deputy.id)) customDeputyIds.delete(deputy.id);
+        else customDeputyIds.add(deputy.id);
+        itemElement.classList.toggle('selected', customDeputyIds.has(deputy.id));
         updateSelectionCounter();
     }
 
     function updateSelectionCounter() {
-        selectionCounter.textContent = `Selezionati: ${customDeputyList.length}`;
+        selectionCounter.textContent = `Selezionati: ${customDeputyIds.size}`;
     }
 
-    function selectAllVisible() {
+    function setVisibleSelection(selected) {
         selectionResultsContainer.querySelectorAll('.selection-result-item').forEach(item => {
-            const deputyName = item.getAttribute('data-deputy-name');
-            const deputy = allDeputies.find(d => d.name === deputyName);
-            if (deputy && !customDeputyList.some(d => d.name === deputy.name)) {
-                customDeputyList.push(deputy);
-            }
-            item.classList.add('selected');
+            const id = item.dataset.deputyId;
+            if (selected) customDeputyIds.add(id); else customDeputyIds.delete(id);
+            item.classList.toggle('selected', selected);
         });
         updateSelectionCounter();
     }
 
-    function deselectAllVisible() {
-        selectionResultsContainer.querySelectorAll('.selection-result-item').forEach(item => {
-            const deputyName = item.getAttribute('data-deputy-name');
-            const index = customDeputyList.findIndex(d => d.name === deputyName);
-            if (index > -1) customDeputyList.splice(index, 1);
-            item.classList.remove('selected');
-        });
-        updateSelectionCounter();
-    }
+    const selectAllVisible = () => setVisibleSelection(true);
+    const deselectAllVisible = () => setVisibleSelection(false);
 
     // ==========================================
     // MODALITÀ DI GIOCO
     // ==========================================
     function startTraining() {
-        audioStart.play().catch(() => {});
-
         currentGameMode = gameModeSelect.value;
         const source = deputySourceSelect.value;
         let availableDeputies = [];
 
         if (source === 'manual') {
-            if (customDeputyList.length === 0) {
+            const selected = getCustomDeputies();
+            if (selected.length === 0) {
                 alert("Non hai selezionato nessun deputato per l'allenamento!");
                 return;
             }
-            availableDeputies = customDeputyList.filter(d => d.status !== 'cessato');
+            availableDeputies = selected.filter(d => d.status !== 'cessato');
             if (availableDeputies.length === 0) {
                 alert("Tutti i deputati selezionati sono cessati dal mandato.");
                 return;
@@ -689,6 +687,10 @@ document.addEventListener('DOMContentLoaded', () => {
         } else {
             sessionGroupFilter = groupSelect.value;
             totalRounds = parseInt(roundsInput.value, 10);
+            if (!Number.isFinite(totalRounds) || totalRounds < 1) {
+                alert('Inserisci un numero di deputati da indovinare valido (almeno 1).');
+                return;
+            }
 
             let filteredByGroup = (sessionGroupFilter === 'Tutti')
                 ? [...allDeputies]
@@ -725,6 +727,7 @@ document.addEventListener('DOMContentLoaded', () => {
         score = 0;
         sessionResults = [];
 
+        audioStart.play().catch(() => {});
         setupScreen.classList.add('hidden');
         endScreen.classList.add('hidden');
 
@@ -740,7 +743,9 @@ document.addEventListener('DOMContentLoaded', () => {
         } else if (currentGameMode === 'click-seat') {
             clickSeatGameScreen.classList.remove('hidden');
             const theme = html.getAttribute('data-theme') || 'light';
-            quizEmicicloIframe.src = `/emiciclo?mode=quiz&theme=${theme}`;
+            iframeReady = false;
+            awaitingSeatClick = false;
+            quizEmicicloIframe.src = `/emiciclo?mode=quiz&theme=${theme}&t=${Date.now()}`;
         }
     }
 
@@ -757,29 +762,30 @@ document.addEventListener('DOMContentLoaded', () => {
         deputyImage.src = correctDeputy.photo_url;
 
         const correctGender = correctDeputy.gender;
-        let sourcePool = (deputySourceSelect.value === 'manual' && customDeputyList.length >= 4)
-            ? customDeputyList.filter(d => d.status !== 'cessato')
+        const customActive = getCustomDeputies().filter(d => d.status !== 'cessato');
+        let sourcePool = (deputySourceSelect.value === 'manual' && customActive.length >= 4)
+            ? customActive
             : allDeputies.filter(d => d.status !== 'cessato');
 
         let wrongOptionsPool = (sessionGroupFilter === 'Tutti' || deputySourceSelect.value === 'manual')
-            ? sourcePool.filter(d => d.name !== correctDeputy.name && d.gender === correctGender)
-            : sourcePool.filter(d => d.name !== correctDeputy.name && d.gender === correctGender && d.simple_group === sessionGroupFilter);
+            ? sourcePool.filter(d => d.id !== correctDeputy.id && d.gender === correctGender)
+            : sourcePool.filter(d => d.id !== correctDeputy.id && d.gender === correctGender && d.simple_group === sessionGroupFilter);
 
         shuffleArray(wrongOptionsPool);
         let wrongOptions = wrongOptionsPool.slice(0, 3);
 
         if (wrongOptions.length < 3) {
             let needed = 3 - wrongOptions.length;
-            const existingNames = [correctDeputy.name, ...wrongOptions.map(d => d.name)];
-            let fallbackPool1 = allDeputies.filter(d => d.status !== 'cessato' && !existingNames.includes(d.name) && d.gender === correctGender);
+            const existingIds = new Set([correctDeputy.id, ...wrongOptions.map(d => d.id)]);
+            let fallbackPool1 = allDeputies.filter(d => d.status !== 'cessato' && !existingIds.has(d.id) && d.gender === correctGender);
             shuffleArray(fallbackPool1);
             wrongOptions = [...wrongOptions, ...fallbackPool1.slice(0, needed)];
         }
 
         if (wrongOptions.length < 3) {
             let needed = 3 - wrongOptions.length;
-            const existingNames = [correctDeputy.name, ...wrongOptions.map(d => d.name)];
-            let fallbackPool2 = allDeputies.filter(d => d.status !== 'cessato' && !existingNames.includes(d.name));
+            const existingIds = new Set([correctDeputy.id, ...wrongOptions.map(d => d.id)]);
+            let fallbackPool2 = allDeputies.filter(d => d.status !== 'cessato' && !existingIds.has(d.id));
             shuffleArray(fallbackPool2);
             wrongOptions = [...wrongOptions, ...fallbackPool2.slice(0, needed)];
         }
@@ -791,8 +797,9 @@ document.addEventListener('DOMContentLoaded', () => {
         options.forEach(option => {
             const button = document.createElement('button');
             button.className = 'answer-btn';
-            button.innerHTML = `<span class="name">${option.name}</span><span class="group">${option.group}</span>`;
-            button.onclick = () => handleAnswer(option.name === correctDeputy.name, button);
+            button.dataset.deputyId = option.id;
+            button.innerHTML = `<span class="name">${escapeHtml(option.name)}</span><span class="group">${escapeHtml(option.group)}</span>`;
+            button.onclick = () => handleAnswer(option.id === correctDeputy.id, button);
             answersContainer.appendChild(button);
         });
     }
@@ -813,9 +820,7 @@ document.addEventListener('DOMContentLoaded', () => {
             feedbackText.className = 'feedback-text incorrect';
             audioIncorrect.play().catch(() => {});
             document.querySelectorAll('.answer-btn').forEach(btn => {
-                if (btn.querySelector('.name').textContent === correctDeputy.name) {
-                    btn.classList.add('correct');
-                }
+                if (btn.dataset.deputyId === correctDeputy.id) btn.classList.add('correct');
             });
         }
         updateGameHeader();
@@ -859,11 +864,13 @@ document.addEventListener('DOMContentLoaded', () => {
         const guessGroup = groupGuessSelect.value;
         const correctGroup = correctDeputy.simple_group;
 
-        const normalize = (str) => str.normalize('NFD').replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, ' ');
-        const normalizedGuessName = normalize(guessName);
-        const normalizedCorrectName = normalize(correctDeputy.name.split('(')[0]);
-
-        const isNameCorrect = normalizedGuessName.length > 2 && normalizedCorrectName.includes(normalizedGuessName);
+        // Confronto sul COGNOME (senza accenti, spazi, apostrofi) con tolleranza di 1 errore di battitura
+        const compact = (str) => normalizeText(str).replace(/[^a-z0-9]/g, '');
+        const guess = compact(guessName);
+        const surname = compact(extractCognomeNome(correctDeputy).cognome);
+        const isNameCorrect = guess.length > 0 && (
+            guess === surname || (surname.length >= 5 && levenshtein(guess, surname) <= 1)
+        );
         const isGroupCorrect = guessGroup === correctGroup;
         const fullAnswer = `${correctDeputy.name} (${correctDeputy.group})`;
 
@@ -896,7 +903,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function handleHintGroup() {
-        hintsDisplayArea.innerHTML = `<p>Gruppo: <strong>${correctDeputy.simple_group}</strong></p>`;
+        hintsDisplayArea.insertAdjacentHTML('afterbegin', `<p>Gruppo: <strong>${escapeHtml(correctDeputy.simple_group)}</strong></p>`);
         hintsDisplayArea.classList.remove('hidden');
         hintGroupBtn.disabled = true;
     }
@@ -904,7 +911,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function handleHintInitial() {
         const { cognome } = extractCognomeNome(correctDeputy);
         const initial = (cognome.charAt(0) || '?').toUpperCase();
-        hintsDisplayArea.innerHTML += `<p>Iniziale Cognome: <strong>${initial}</strong></p>`;
+        hintsDisplayArea.insertAdjacentHTML('beforeend', `<p>Iniziale Cognome: <strong>${escapeHtml(initial)}</strong></p>`);
         hintsDisplayArea.classList.remove('hidden');
         hintInitialBtn.disabled = true;
     }
@@ -963,15 +970,19 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         updateGameHeader();
         correctDeputy = sessionDeputies[currentQuestionIndex];
-        clickSeatQuestionText.innerHTML = `Dove siede <strong>${correctDeputy.name}</strong>?`;
+        clickSeatQuestionText.innerHTML = `Dove siede <strong>${escapeHtml(correctDeputy.name)}</strong>?`;
+        awaitingSeatClick = true;
         clickSeatFeedbackText.textContent = '';
         clickSeatFeedbackText.className = 'feedback-text';
         if (quizEmicicloIframe.contentWindow) {
-            quizEmicicloIframe.contentWindow.postMessage({ type: 'reset' }, '*');
+            quizEmicicloIframe.contentWindow.postMessage({ type: 'reset' }, window.location.origin);
         }
     }
 
     function handleIframeAnswer(guessedSeat) {
+        // Un solo click per domanda: evita punteggi multipli e domande saltate
+        if (!awaitingSeatClick || !correctDeputy) return;
+        awaitingSeatClick = false;
         const correctSeat = correctDeputy.seat;
         const isExactMatch = (String(guessedSeat) === String(correctSeat));
 
@@ -1011,7 +1022,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 type: 'showAnswer',
                 correct: correctSeat,
                 guessed: guessedSeat
-            }, '*');
+            }, window.location.origin);
         }
         clickSeatFeedbackText.textContent = feedback;
         updateGameHeader();
@@ -1024,14 +1035,16 @@ document.addEventListener('DOMContentLoaded', () => {
         clickSeatGameScreen.classList.add('hidden');
         quizEmicicloIframe.src = 'about:blank';
         iframeReady = false;
+        awaitingSeatClick = false;
         setupScreen.classList.remove('hidden');
     }
 
     window.addEventListener('message', (event) => {
-        const data = event.data;
+        if (event.origin !== window.location.origin) return;
+        const data = event.data || {};
         if (event.source === quizEmicicloIframe.contentWindow) {
             if (data.type === 'seatClick') handleIframeAnswer(data.seat);
-            if (data.type === 'iframeReady') {
+            if (data.type === 'iframeReady' && !iframeReady) {
                 iframeReady = true;
                 displayNextClickSeatQuestion();
             }
@@ -1060,23 +1073,15 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function renderSearchResults() {
-        const cognomeFilter = searchCognomeInput.value.toLowerCase().trim();
-        const nomeFilter = searchNomeInput.value.toLowerCase().trim();
+        const cognomeFilter = normalizeText(searchCognomeInput.value).trim();
+        const nomeFilter = normalizeText(searchNomeInput.value).trim();
         const gruppoFilter = searchGruppoSelect.value;
         const committeeFilter = searchCommitteeSelect.value;
         const showCessati = searchShowCessati.checked;
 
         searchResultsContainer.innerHTML = '';
 
-        const filteredDeputies = allDeputies.filter(deputy => {
-            const { cognome, nome } = extractCognomeNome(deputy);
-            const matchCognome = cognome.startsWith(cognomeFilter) || cognome.includes(cognomeFilter);
-            const matchNome = nome.startsWith(nomeFilter) || nome.includes(nomeFilter);
-            const matchGruppo = (gruppoFilter === 'Tutti') || (deputy.simple_group === gruppoFilter);
-            const matchCommittee = (committeeFilter === 'Tutte') || (deputy.committees && deputy.committees.includes(committeeFilter));
-            const matchStatus = showCessati || deputy.status !== 'cessato';
-            return matchCognome && matchNome && matchGruppo && matchCommittee && matchStatus;
-        });
+        const filteredDeputies = filterDeputies({ cognomeFilter, nomeFilter, gruppoFilter, committeeFilter, showCessati });
 
         if (filteredDeputies.length === 0) {
             searchResultsContainer.innerHTML = `<p id="no-results-text">Nessun deputato trovato.</p>`;
@@ -1087,17 +1092,9 @@ document.addEventListener('DOMContentLoaded', () => {
             const item = document.createElement('div');
             item.className = 'search-result-item';
 
-            const statusTag = deputy.status === 'cessato' ? ' <span class="status-tag">(Cessato)</span>' : '';
             const godModeBadge = isGodMode ? `<span class="gm-badge-edit">✏️ Modifica</span>` : '';
-
-            item.innerHTML = `
-                <img src="${deputy.photo_url}" class="result-thumb" alt="${deputy.name}">
-                <div class="result-info">
-                    <div class="name">${deputy.name}${statusTag}</div>
-                    <div class="group">${deputy.group} ${deputy.seat && deputy.seat !== 'N/D' ? '• Seggio ' + deputy.seat : ''}</div>
-                </div>
-                ${godModeBadge}
-            `;
+            const seatInfo = deputy.seat && deputy.seat !== 'N/D' ? ` • Seggio ${escapeHtml(deputy.seat)}` : '';
+            item.innerHTML = deputyListItemHTML(deputy, seatInfo, godModeBadge);
             item.addEventListener('click', () => showDeputyDetails(deputy));
             searchResultsContainer.appendChild(item);
         });
@@ -1108,7 +1105,7 @@ document.addEventListener('DOMContentLoaded', () => {
         modalImage.src = deputy.photo_url;
 
         const statusTag = deputy.status === 'cessato' ? ' <span class="status-tag">(Cessato)</span>' : '';
-        modalName.innerHTML = `${deputy.name}${statusTag}`;
+        modalName.innerHTML = `${escapeHtml(deputy.name)}${statusTag}`;
         modalGroup.textContent = deputy.group;
         modalConstituency.textContent = `Circoscrizione: ${deputy.constituency || 'N/D'}`;
 
@@ -1119,7 +1116,7 @@ document.addEventListener('DOMContentLoaded', () => {
             modalSeat.textContent = `Seggio n. ${deputy.seat}`;
             modalSeat.classList.remove('hidden');
             const theme = html.getAttribute('data-theme') || 'light';
-            modalEmiciclo.src = `/emiciclo?mode=embed&highlight=${deputy.seat}&theme=${theme}&t=${Date.now()}`;
+            modalEmiciclo.src = `/emiciclo?mode=embed&highlight=${encodeURIComponent(deputy.seat)}&theme=${theme}&t=${Date.now()}`;
             modalEmiciclo.classList.remove('hidden');
         } else {
             modalSeat.textContent = 'Seggio: N/D';
@@ -1129,7 +1126,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         if (deputy.committees && deputy.committees.length > 0) {
-            modalCommittees.innerHTML = '<ul>' + deputy.committees.map(c => `<li>${c}</li>`).join('') + '</ul>';
+            modalCommittees.innerHTML = '<ul>' + deputy.committees.map(c => `<li>${escapeHtml(c)}</li>`).join('') + '</ul>';
             modalCommitteesContainer.classList.remove('hidden');
         } else {
             modalCommittees.innerHTML = '';
@@ -1190,8 +1187,10 @@ document.addEventListener('DOMContentLoaded', () => {
         sessionResults.forEach(result => {
             const item = document.createElement('div');
             item.className = 'result-summary-item';
-            const nameParts = result.deputy.name.split(' ');
-            const formattedName = `${nameParts[0].toUpperCase()} ${nameParts.slice(1).join(' ')}`;
+            const { cognome: rawCognome } = extractCognomeNome(result.deputy);
+            const formattedName = escapeHtml(result.deputy.cognome
+                ? `${result.deputy.cognome.toUpperCase()} ${result.deputy.nome || ''}`.trim()
+                : (rawCognome.toUpperCase() + ' ' + result.deputy.name.split(' ').slice(1).join(' ')).trim());
             const iconClass = result.correct ? 'correct' : 'incorrect';
             const icon = result.correct ? '✔️' : '❌';
             const pointsTag = (result.points !== undefined && currentGameMode === 'click-seat')
@@ -1199,10 +1198,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 : '';
 
             item.innerHTML = `
-                <img src="${result.deputy.photo_url}" class="result-summary-thumb" alt="${result.deputy.name}">
+                <img src="${escapeHtml(result.deputy.photo_url)}" class="result-summary-thumb" alt="${escapeHtml(result.deputy.name)}" loading="lazy">
                 <div class="result-summary-info">
                     <div class="name">${formattedName}${pointsTag}</div>
-                    <div class="group">${result.deputy.group}</div>
+                    <div class="group">${escapeHtml(result.deputy.group)}</div>
                 </div>
                 <div class="result-summary-icon ${iconClass}">${icon}</div>
             `;
@@ -1232,14 +1231,21 @@ document.addEventListener('DOMContentLoaded', () => {
         container.style.display = 'block';
 
         try {
+            if (!('caches' in window)) throw new Error('Cache API non supportata dal browser.');
+            const photoCache = await caches.open(PHOTO_CACHE);
             const targets = allDeputies.filter(d => d.photo_url);
             const total = targets.length;
             let count = 0;
             let successCount = 0;
 
+            // Salva direttamente nella cache foto usata dal Service Worker (risposte opache incluse)
             const fetchImage = async (deputy) => {
                 try {
-                    await fetch(deputy.photo_url, { mode: 'no-cors' });
+                    if (!(await photoCache.match(deputy.photo_url))) {
+                        const response = await fetch(deputy.photo_url, { mode: 'no-cors', cache: 'reload' });
+                        if (response.type !== 'opaque' && !response.ok) throw new Error(`HTTP ${response.status}`);
+                        await photoCache.put(deputy.photo_url, response);
+                    }
                     successCount++;
                 } catch (e) {
                     console.warn(`Errore download foto per ${deputy.name}:`, e);
@@ -1259,10 +1265,11 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             btn.innerText = "✅ Fatto!";
-            alert(`Download completato! ${successCount} immagini pronte per l'offline.`);
+            alert(`Download completato! ${successCount}/${total} immagini pronte per l'offline.`);
         } catch (err) {
+            console.error(err);
             btn.innerText = "❌ Errore";
-            alert("Errore durante il download.");
+            alert(`Errore durante il download: ${err.message}`);
         } finally {
             setTimeout(() => {
                 btn.disabled = false;
@@ -1342,7 +1349,7 @@ document.addEventListener('DOMContentLoaded', () => {
     searchNomeInput.addEventListener('input', renderSearchResults);
     searchGruppoSelect.addEventListener('change', renderSearchResults);
     searchCommitteeSelect.addEventListener('change', renderSearchResults);
-    searchShowCessati.addEventListener('input', renderSearchResults);
+    searchShowCessati.addEventListener('change', renderSearchResults);
 
     modalCloseBtn.addEventListener('click', hideModal);
     modalOverlay.addEventListener('click', (event) => {
@@ -1376,25 +1383,60 @@ document.addEventListener('DOMContentLoaded', () => {
             statusDiv.style.color = '#f59e0b';
 
             try {
-                const response = await fetch('/api/update_cache', {
+                const result = await fetchJson('/api/update_cache', {
                     method: 'POST',
                     body: new FormData(uploadDataForm)
                 });
-                const result = await response.json();
-                if (response.ok && result.success) {
-                    statusDiv.style.color = '#10b981';
-                    statusDiv.textContent = 'Cache aggiornata! Ricarico...';
-                    setTimeout(() => window.location.reload(), 1200);
-                } else {
-                    statusDiv.style.color = '#ef4444';
-                    statusDiv.textContent = `Errore: ${result.error || 'Sconosciuto'}`;
-                }
+                statusDiv.style.color = '#10b981';
+                statusDiv.textContent = '✅ ' + result.message;
+                await loadData();
+                uploadDataForm.reset();
             } catch (error) {
                 statusDiv.style.color = '#ef4444';
-                statusDiv.textContent = 'Errore di connessione al server.';
+                statusDiv.textContent = error.status ? `Errore: ${error.message}` : 'Errore di connessione al server.';
             } finally {
                 submitBtn.disabled = false;
             }
+        });
+    }
+
+    const autoUpdateBtn = document.getElementById('auto-update-btn');
+    const autoUpdateStatus = document.getElementById('auto-update-status');
+
+    async function pollAutoUpdate() {
+        try {
+            const status = await fetchJson('/api/godmode/auto_update');
+            if (status.state === 'running') {
+                setTimeout(pollAutoUpdate, 3000);
+                return;
+            }
+            autoUpdateBtn.disabled = false;
+            autoUpdateStatus.style.color = status.state === 'done' ? '#10b981' : '#ef4444';
+            autoUpdateStatus.textContent = (status.state === 'done' ? '✅ ' : '❌ ') + (status.message || '');
+            if (status.state === 'done') await loadData();
+        } catch (err) {
+            autoUpdateBtn.disabled = false;
+            autoUpdateStatus.style.color = '#ef4444';
+            autoUpdateStatus.textContent = `Errore: ${err.message}`;
+        }
+    }
+
+    if (autoUpdateBtn) {
+        autoUpdateBtn.addEventListener('click', async () => {
+            autoUpdateBtn.disabled = true;
+            autoUpdateStatus.style.color = '#f59e0b';
+            autoUpdateStatus.textContent = '⏳ Download dai server della Camera in corso (può richiedere fino a 2 minuti)...';
+            try {
+                await fetchJson('/api/godmode/auto_update', { method: 'POST' });
+            } catch (err) {
+                if (err.status !== 409) {
+                    autoUpdateBtn.disabled = false;
+                    autoUpdateStatus.style.color = '#ef4444';
+                    autoUpdateStatus.textContent = `Errore: ${err.message}`;
+                    return;
+                }
+            }
+            setTimeout(pollAutoUpdate, 3000);
         });
     }
 
