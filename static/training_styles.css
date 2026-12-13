@@ -42,6 +42,12 @@
     --md-sys-motion-easing-standard: cubic-bezier(0.2, 0.0, 0, 1.0);
     --md-sys-motion-duration-short: 150ms;
     --md-sys-motion-duration-medium: 250ms;
+
+    /* Alias usati dagli stili inline di GodMode e del pannello admin */
+    --surface-color: var(--md-sys-color-surface-container);
+    --text-color: var(--md-sys-color-on-surface);
+    --border-color: var(--md-sys-color-outline-variant);
+    --primary-color: var(--md-sys-color-primary);
 }
 
 [data-theme="dark"] {
