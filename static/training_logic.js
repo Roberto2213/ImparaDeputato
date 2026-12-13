@@ -56,7 +56,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Admin & Cache elements
     const uploadDataForm = document.getElementById('upload-data-form');
-    const copySparqlBtn = document.getElementById('copy-sparql-btn');
     const adminPanel = document.getElementById('admin-panel');
 
     // Game elements (Classic)
@@ -1393,19 +1392,19 @@ document.addEventListener('DOMContentLoaded', () => {
     viewEmicicloBtn.addEventListener('click', showEmicicloMap);
     emicicloViewCloseBtn.addEventListener('click', hideEmicicloMap);
 
-    if (copySparqlBtn) {
-        copySparqlBtn.addEventListener('click', async () => {
-            const queryText = document.getElementById('sparql-query').value;
+    document.querySelectorAll('[data-copy-target]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            const queryText = document.getElementById(btn.dataset.copyTarget).value;
             try {
                 await navigator.clipboard.writeText(queryText.trim());
-                const originalText = copySparqlBtn.textContent;
-                copySparqlBtn.textContent = 'Copiata!';
-                setTimeout(() => { copySparqlBtn.textContent = originalText; }, 2000);
+                const originalText = btn.textContent;
+                btn.textContent = 'Copiata!';
+                setTimeout(() => { btn.textContent = originalText; }, 2000);
             } catch (err) {
-                alert('Impossibile copiare automaticamente.');
+                alert('Impossibile copiare automaticamente: seleziona il testo e copialo a mano.');
             }
         });
-    }
+    });
 
     if (uploadDataForm) {
         uploadDataForm.addEventListener('submit', async (e) => {

@@ -36,6 +36,8 @@ PHOTO_URL_TEMPLATE = (
 )
 ND = "N/D"
 HTTP_TIMEOUT = 120
+RETRY_DELAYS = (10, 30, 60, 120)          # secondi di attesa tra un tentativo e il successivo
+RETRY_STATUS = {408, 425, 429, 500, 502, 503, 504}
 USER_AGENT = "Mozilla/5.0 (compatible; ImparaDeputato/2.0)"
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -54,34 +56,40 @@ SIMPLE_GROUPS = (
     "Gruppo Misto",
 )
 
-SPARQL_QUERY = """PREFIX ocd: <http://dati.camera.it/ocd/>
+_SPARQL_PREFIXES = """PREFIX ocd: <http://dati.camera.it/ocd/>
 PREFIX dc: <http://purl.org/dc/elements/1.1/>
 PREFIX foaf: <http://xmlns.com/foaf/0.1/>
-PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
-SELECT DISTINCT ?persona ?d ?cognome ?nome ?genere ?collegio ?nomeGruppo ?sigla ?commissione
+"""
+_LEG_URI = "<http://dati.camera.it/ocd/legislatura.rdf/repubblica_%d>" % LEGISLATURA
+
+# Query 1: anagrafica + collegio + gruppo (leggera, senza OPTIONAL: struttura degli esempi ufficiali di dati.camera.it)
+SPARQL_QUERY = _SPARQL_PREFIXES + """SELECT DISTINCT ?persona ?cognome ?nome ?genere ?collegio ?nomeGruppo
 WHERE {
   ?persona ocd:rif_mandatoCamera ?mandato; a foaf:Person.
   ?d a ocd:deputato; ocd:aderisce ?aderisce;
-     ocd:rif_leg <http://dati.camera.it/ocd/legislatura.rdf/repubblica_%(leg)d>;
+     ocd:rif_leg %(leg)s;
      ocd:rif_mandatoCamera ?mandato.
   ?d foaf:surname ?cognome; foaf:gender ?genere; foaf:firstName ?nome.
   ?mandato ocd:rif_elezione ?elezione.
   MINUS { ?mandato ocd:endDate ?fineMandato. }
   ?elezione dc:coverage ?collegio.
-  OPTIONAL {
-    ?aderisce ocd:rif_gruppoParlamentare ?gruppo.
-    ?gruppo <http://purl.org/dc/terms/alternative> ?sigla.
-    ?gruppo dc:title ?nomeGruppo.
-  }
+  ?aderisce ocd:rif_gruppoParlamentare ?gruppo.
+  ?gruppo dc:title ?nomeGruppo.
   MINUS { ?aderisce ocd:endDate ?fineAdesione }
-  OPTIONAL {
-    ?d ocd:membro ?membro.
-    ?membro ocd:rif_organo ?organo.
-    ?organo dc:title ?commissione .
-  }
+}""" % {"leg": _LEG_URI}
+
+# Query 2: commissioni (separata: è la parte più pesante e può fallire senza bloccare l'aggiornamento)
+SPARQL_QUERY_COMMITTEES = _SPARQL_PREFIXES + """SELECT DISTINCT ?persona ?commissione
+WHERE {
+  ?persona ocd:rif_mandatoCamera ?mandato; a foaf:Person.
+  ?d a ocd:deputato; ocd:rif_leg %(leg)s;
+     ocd:rif_mandatoCamera ?mandato;
+     ocd:membro ?membro.
+  MINUS { ?mandato ocd:endDate ?fineMandato. }
+  ?membro ocd:rif_organo ?organo.
+  ?organo dc:title ?commissione.
   MINUS { ?membro ocd:endDate ?fineMembership }
-}
-ORDER BY ?cognome ?nome""" % {"leg": LEGISLATURA}
+}""" % {"leg": _LEG_URI}
 
 
 class DataFormatError(ValueError):
@@ -316,6 +324,19 @@ def parse_open_data(text: str, legislatura: int = LEGISLATURA) -> list[dict]:
     if not result:
         raise DataFormatError("Nessun deputato trovato nel file open data.")
     return result
+
+
+def apply_committees(deputies: list[dict], text: str) -> int:
+    """Assegna le commissioni (risultato della query 2: persona, commissione) ai deputati, per ID persona."""
+    by_id = {d["id"]: d for d in deputies}
+    found: dict[str, set] = {}
+    for row in _rows_from_open_data(text):
+        pid = _extract_person_id(row.get("persona", ""), row.get("d", ""))
+        if pid in by_id and row.get("commissione"):
+            found.setdefault(pid, set()).add(row["commissione"].strip())
+    for pid, comms in found.items():
+        by_id[pid]["committees"] = sort_committees(comms)
+    return len(found)
 
 
 # --------------------------------------------------------------------------
@@ -593,15 +614,27 @@ def update_from_texts(
     emiciclo_text: Optional[str],
     cache_path: str = DEFAULT_CACHE_FILE,
     seggi_path: str = DEFAULT_SEGGI_FILE,
+    committees_text: Optional[str] = None,
 ) -> dict:
     """Pipeline completa: parsing -> merge con cache precedente -> scrittura cache -> sync mappa."""
     deputies = parse_open_data(open_data_text)
+    if committees_text:
+        apply_committees(deputies, committees_text)
     entries = parse_emiciclo(emiciclo_text) if emiciclo_text else None
     try:
         previous = load_cache(cache_path)
     except (OSError, ValueError) as e:
         logger.warning("Cache precedente illeggibile (%s): ripartenza da zero.", e)
         previous = None
+
+    # Nessuna commissione nei nuovi dati (query 2 assente o fallita): si mantengono quelle già note.
+    committees_kept = False
+    if not any(d["committees"] for d in deputies) and previous:
+        old = {str(d.get("id")): d.get("committees", []) for d in previous.get("deputies", [])}
+        for d in deputies:
+            if old.get(d["id"]):
+                d["committees"] = list(old[d["id"]])
+                committees_kept = True
 
     cache = build_cache(deputies, entries, previous)
     atomic_write_json(cache_path, cache)
@@ -616,6 +649,7 @@ def update_from_texts(
         "seggi_mappa_occupati": occupied,
         "commissioni": len(cache["committees"]),
         "seggi_aggiornati": entries is not None,
+        "commissioni_mantenute": committees_kept,
     }
 
 
@@ -633,34 +667,50 @@ def _http_session():
         return s
 
 
-def _get_with_retry(session, url: str, retries: int = 3, **kwargs) -> str:
+def _get_with_retry(session, url: str, delays: tuple = RETRY_DELAYS, **kwargs) -> str:
+    """GET con tentativi ripetuti e attese crescenti. Gli errori permanenti (404, 403...) non vengono ripetuti."""
     last_error: Optional[Exception] = None
-    for attempt in range(1, retries + 1):
+    attempts = len(delays) + 1
+    for attempt in range(1, attempts + 1):
+        wait = delays[attempt - 1] if attempt <= len(delays) else 0
         try:
             resp = session.get(url, timeout=HTTP_TIMEOUT, **kwargs)
+            if resp.status_code in RETRY_STATUS:
+                retry_after = resp.headers.get("Retry-After", "")
+                if retry_after.isdigit():
+                    wait = min(max(wait, int(retry_after)), 300)
+                raise ConnectionError(f"HTTP {resp.status_code} ({resp.reason or 'server non disponibile'})")
             resp.raise_for_status()
             resp.encoding = resp.encoding or "utf-8"
             return resp.text
-        except Exception as e:  # rete, HTTP 5xx, blocchi anti-bot
+        except ConnectionError as e:        # temporaneo: riprova
             last_error = e
-            logger.warning("Tentativo %d/%d fallito per %s: %s", attempt, retries, url, e)
-            if attempt < retries:
-                time.sleep(5 * attempt)
-    raise RuntimeError(f"Impossibile scaricare {url}: {last_error}")
+        except Exception as e:              # rete/timeout: riprova; errori HTTP definitivi: stop
+            last_error = e
+            status = getattr(getattr(e, "response", None), "status_code", None)
+            if status is not None and status not in RETRY_STATUS:
+                break
+        logger.warning("Tentativo %d/%d fallito per %s: %s", attempt, attempts, url.split("?")[0], last_error)
+        if attempt < attempts:
+            time.sleep(wait)
+    raise RuntimeError(f"Impossibile scaricare {url.split('?')[0]}: {last_error}")
 
 
-def fetch_open_data_live() -> str:
-    session = _http_session()
+def fetch_sparql(query: str, delays: tuple = RETRY_DELAYS) -> str:
     return _get_with_retry(
-        session, SPARQL_ENDPOINT,
-        params={"query": SPARQL_QUERY, "format": "application/sparql-results+json"},
+        _http_session(), SPARQL_ENDPOINT, delays=delays,
+        params={"query": query, "format": "application/sparql-results+json"},
         headers={"Accept": "application/sparql-results+json"},
     )
 
 
+def fetch_open_data_live() -> str:
+    return fetch_sparql(SPARQL_QUERY)
+
+
 def fetch_emiciclo_live() -> Optional[str]:
     try:
-        return _get_with_retry(_http_session(), URL_EMICICLO, retries=2)
+        return _get_with_retry(_http_session(), URL_EMICICLO, delays=(10,))
     except RuntimeError as e:
         logger.warning("%s", e)
         return None
@@ -669,6 +719,11 @@ def fetch_emiciclo_live() -> Optional[str]:
 def auto_update(cache_path: str = DEFAULT_CACHE_FILE, seggi_path: str = DEFAULT_SEGGI_FILE) -> dict:
     """Scarica anagrafica e seggi dai server della Camera e rigenera la cache."""
     open_data = fetch_open_data_live()
+    committees: Optional[str] = None
+    try:
+        committees = fetch_sparql(SPARQL_QUERY_COMMITTEES)
+    except RuntimeError as e:
+        logger.warning("Commissioni non scaricate (%s): mantengo quelle attuali.", e)
     emiciclo = fetch_emiciclo_live()
     if emiciclo:
         try:
@@ -676,9 +731,14 @@ def auto_update(cache_path: str = DEFAULT_CACHE_FILE, seggi_path: str = DEFAULT_
         except DataFormatError as e:
             logger.warning("Pagina emiciclo scaricata ma illeggibile (%s): mantengo i seggi attuali.", e)
             emiciclo = None
-    summary = update_from_texts(open_data, emiciclo, cache_path, seggi_path)
+    summary = update_from_texts(open_data, emiciclo, cache_path, seggi_path, committees_text=committees)
+    warnings = []
     if not summary["seggi_aggiornati"]:
-        summary["avviso"] = "Seggi non scaricabili in automatico: mantenuti quelli precedenti. Carica la pagina emiciclo manualmente."
+        warnings.append("Seggi non scaricabili in automatico: mantenuti quelli precedenti. Carica la pagina emiciclo manualmente.")
+    if committees is None:
+        warnings.append("Commissioni non scaricate: mantenute quelle precedenti.")
+    if warnings:
+        summary["avviso"] = " ".join(warnings)
     return summary
 
 
@@ -688,6 +748,7 @@ def auto_update(cache_path: str = DEFAULT_CACHE_FILE, seggi_path: str = DEFAULT_
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Aggiorna data_cache.json e static/seggi.json")
     parser.add_argument("--open-data", help="File JSON/CSV della query SPARQL (se assente: download automatico)")
+    parser.add_argument("--committees", help="File JSON/CSV della query commissioni (facoltativo)")
     parser.add_argument("--emiciclo", help="Pagina HTML/SVG dell'emiciclo o seggi.json (se assente: download automatico)")
     parser.add_argument("--sync-seggi", action="store_true", help="Riallinea solo static/seggi.json alla cache")
     parser.add_argument("--cache", default=DEFAULT_CACHE_FILE)
@@ -702,7 +763,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             return 0
         if args.open_data:
             emiciclo = read_text_file(args.emiciclo) if args.emiciclo else fetch_emiciclo_live()
-            summary = update_from_texts(read_text_file(args.open_data), emiciclo, args.cache, args.seggi)
+            committees = read_text_file(args.committees) if args.committees else None
+            summary = update_from_texts(read_text_file(args.open_data), emiciclo, args.cache, args.seggi, committees)
         else:
             summary = auto_update(args.cache, args.seggi)
     except (DataFormatError, RuntimeError, OSError) as e:

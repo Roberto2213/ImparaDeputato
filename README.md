@@ -69,7 +69,7 @@ Per eseguire il progetto in locale, assicurati di avere Python installato.
 
     ```bash
     python build_data_cache.py                                   # download automatico da dati.camera.it e camera.it
-    python build_data_cache.py --open-data query.json --emiciclo deputati.html   # da file scaricati a mano
+    python build_data_cache.py --open-data query.json --committees commissioni.json --emiciclo deputati.html   # da file scaricati a mano (commissioni ed emiciclo facoltativi)
     python build_data_cache.py --sync-seggi                      # riallinea solo la mappa (static/seggi.json)
     ```
 
