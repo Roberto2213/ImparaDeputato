@@ -91,6 +91,19 @@ WHERE {
   MINUS { ?aderisce ocd:endDate ?fineAdesione }
 }""" % {"leg": _LEG_URI}
 
+# Query gruppi: solo persona + gruppo di adesione in corso (i dataset in triple non contengono i gruppi dei deputati)
+SPARQL_QUERY_GROUPS = _SPARQL_PREFIXES + """SELECT DISTINCT ?persona ?nomeGruppo
+WHERE {
+  ?persona ocd:rif_mandatoCamera ?mandato; a foaf:Person.
+  ?d a ocd:deputato; ocd:aderisce ?aderisce;
+     ocd:rif_leg %(leg)s;
+     ocd:rif_mandatoCamera ?mandato.
+  MINUS { ?mandato ocd:endDate ?fineMandato. }
+  ?aderisce ocd:rif_gruppoParlamentare ?gruppo.
+  ?gruppo dc:title ?nomeGruppo.
+  MINUS { ?aderisce ocd:endDate ?fineAdesione }
+}""" % {"leg": _LEG_URI}
+
 # Query 2: commissioni (separata: è la parte più pesante e può fallire senza bloccare l'aggiornamento)
 SPARQL_QUERY_COMMITTEES = _SPARQL_PREFIXES + """SELECT DISTINCT ?persona ?commissione
 WHERE {
@@ -525,6 +538,25 @@ def merge_committees(deputies: list[dict], previous: Optional[dict]) -> None:
         d["committees"] = sort_committees(merged)
 
 
+def apply_groups(deputies: list[dict], text: str) -> int:
+    """Assegna il gruppo corrente (risultato di SPARQL_QUERY_GROUPS) ai deputati, per ID persona. Restituisce quanti sono cambiati."""
+    by_id = {d["id"]: d for d in deputies}
+    changed = 0
+    seen: set[str] = set()
+    for row in _rows_from_open_data(text):
+        pid = _extract_person_id(row.get("persona", ""), row.get("d", ""))
+        raw = row.get("nomeGruppo", "")
+        if pid not in by_id or pid in seen or not raw:
+            continue
+        seen.add(pid)
+        group = clean_group_name(raw)
+        if by_id[pid].get("group") and by_id[pid]["group"] != group:
+            changed += 1
+        by_id[pid]["group"] = group
+        by_id[pid]["simple_group"] = parse_simple_group(group)
+    return changed
+
+
 def fill_groups(deputies: list[dict], previous: Optional[dict], entries: Optional[list[dict]]) -> int:
     """
     Il gruppo parlamentare non è nei dataset in triple: lo si ricava (1) dal gruppo già noto in cache,
@@ -892,6 +924,7 @@ def update_from_dumps(
     emiciclo_text: Optional[str],
     cache_path: str = DEFAULT_CACHE_FILE,
     seggi_path: str = DEFAULT_SEGGI_FILE,
+    groups_text: Optional[str] = None,
 ) -> dict:
     """
     Pipeline dai dataset in triple della Camera. `dumps` usa le chiavi di DUMP_DATASETS;
@@ -912,11 +945,17 @@ def update_from_dumps(
         for d in deputies:
             if old.get(d["id"]):
                 d["constituency"] = old[d["id"]]
+    groups_changed = apply_groups(deputies, groups_text) if groups_text else 0
     unknown_groups = fill_groups(deputies, previous, entries)
+    if previous and groups_text:      # cambi di gruppo rispetto alla cache precedente
+        old_g = {str(d.get("id")): d.get("group") for d in previous.get("deputies", [])}
+        groups_changed = sum(1 for d in deputies if old_g.get(d["id"]) and old_g[d["id"]] != d["group"])
     merge_committees(deputies, previous)
     summary = _finalize(deputies, entries, previous, cache_path, seggi_path)
     summary["gruppo_sconosciuto"] = unknown_groups
     summary["fonte"] = "dataset in triple"
+    summary["gruppi_aggiornati"] = bool(groups_text)
+    summary["cambi_gruppo"] = groups_changed
     return summary
 
 
@@ -1066,7 +1105,13 @@ def auto_update(cache_path: str = DEFAULT_CACHE_FILE, seggi_path: str = DEFAULT_
     try:
         dumps, dump_warnings = fetch_dumps()
         warnings.extend(dump_warnings)
-        summary = update_from_dumps(dumps, emiciclo, cache_path, seggi_path)
+        groups: Optional[str] = None
+        try:
+            groups = fetch_sparql(SPARQL_QUERY_GROUPS, delays=(5, 15))
+        except RuntimeError as e:
+            logger.warning("Gruppi non scaricati (%s): mantengo quelli in cache.", e)
+            warnings.append("Gruppi parlamentari NON aggiornati (SPARQL non raggiungibile): restano quelli precedenti, riprova più tardi.")
+        summary = update_from_dumps(dumps, emiciclo, cache_path, seggi_path, groups_text=groups)
     except (RuntimeError, DataFormatError) as e:
         logger.warning("Dataset in triple non utilizzabili (%s): provo con SPARQL.", e)
         warnings.append("dataset in triple non disponibili: usato SPARQL")
