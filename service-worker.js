@@ -1,6 +1,6 @@
 // Incrementa la versione a ogni modifica di questo file: le vecchie cache dell'app vengono eliminate.
 // La cache delle foto NON dipende dalla versione, così le foto scaricate per l'offline restano.
-const APP_CACHE = 'impara-deputato-app-v6';
+const APP_CACHE = 'impara-deputato-app-v7';
 const PHOTO_CACHE = 'impara-deputato-photos';
 
 const APP_SHELL = [

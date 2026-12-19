@@ -123,60 +123,90 @@
     <main class="container" id="main-content">
 
         <div id="setup-screen">
-            <h1>Allenamento Deputati</h1>
+            <h1>Nuovo allenamento</h1>
 
-            <div class="form-group">
-                <label for="game-mode-select">Scegli la Modalità di Gioco</label>
-                <div class="custom-select">
-                    <select id="game-mode-select">
-                        <option value="classic">Classica (4 opzioni)</option>
-                        <option value="manual">Manuale (Inserisci cognome e gruppo)</option>
-                        <option value="seat">Difficile (Indovina Seggio - Scrivi)</option>
-                        <option value="click-seat">Super Difficile (Clicca Seggio)</option>
-                    </select>
+            <section class="setup-step" aria-labelledby="step1-title">
+                <h2 class="step-title" id="step1-title"><span class="step-num">1</span> Scegli la modalità</h2>
+                <!-- il select resta la fonte di verità per training_logic.js; le schede lo pilotano -->
+                <select id="game-mode-select" class="visually-hidden" tabindex="-1" aria-hidden="true">
+                    <option value="classic">Classica</option>
+                    <option value="manual">Manuale</option>
+                    <option value="seat">Indovina il seggio</option>
+                    <option value="click-seat">Clicca il seggio</option>
+                </select>
+                <div class="mode-cards" role="radiogroup" aria-labelledby="step1-title">
+                    <button type="button" class="mode-card" role="radio" data-mode="classic" aria-checked="true">
+                        <span class="mode-level">Facile</span>
+                        <span class="mode-name">Classica</span>
+                        <span class="mode-desc">Riconosci il deputato tra 4 opzioni.</span>
+                    </button>
+                    <button type="button" class="mode-card" role="radio" data-mode="manual" aria-checked="false">
+                        <span class="mode-level">Media</span>
+                        <span class="mode-name">Manuale</span>
+                        <span class="mode-desc">Scrivi il cognome e scegli il gruppo.</span>
+                    </button>
+                    <button type="button" class="mode-card" role="radio" data-mode="seat" aria-checked="false">
+                        <span class="mode-level">Difficile</span>
+                        <span class="mode-name">Indovina il seggio</span>
+                        <span class="mode-desc">Scrivi il numero del seggio in Aula.</span>
+                    </button>
+                    <button type="button" class="mode-card" role="radio" data-mode="click-seat" aria-checked="false">
+                        <span class="mode-level">Esperta</span>
+                        <span class="mode-name">Clicca il seggio</span>
+                        <span class="mode-desc">Individua il seggio sulla mappa dell'emiciclo.</span>
+                    </button>
+                </div>
+            </section>
+
+            <section class="setup-step" aria-labelledby="step2-title">
+                <h2 class="step-title" id="step2-title"><span class="step-num">2</span> Scegli chi allenare</h2>
+                <div class="setup-grid">
+                    <div class="form-group">
+                        <label for="deputy-source-select">Fonte dei deputati</label>
+                        <div class="custom-select">
+                            <select id="deputy-source-select">
+                                <option value="all">Tutti i deputati (con filtri)</option>
+                                <option value="manual">Selezione personalizzata</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="form-group" id="rounds-input-container">
+                        <label for="rounds-input">Numero di deputati</label>
+                        <input type="number" id="rounds-input" value="10" min="1" max="100" inputmode="numeric">
+                    </div>
+
+                    <div class="form-group" id="group-select-container">
+                        <label for="group-select">Gruppo parlamentare</label>
+                        <div class="custom-select">
+                            <select id="group-select"></select>
+                        </div>
+                    </div>
+
+                    <div class="form-group" id="committee-select-container">
+                        <label for="committee-select">Commissione (facoltativa)</label>
+                        <div class="custom-select">
+                            <select id="committee-select"></select>
+                        </div>
+                    </div>
+
+                    <div id="manual-selection-controls" class="form-group setup-grid-full hidden">
+                        <button class="btn-secondary-full" id="open-selection-modal-btn" type="button">Seleziona i deputati…</button>
+                        <p id="selected-count-info" class="info-text">0 deputati selezionati</p>
+                    </div>
+                </div>
+            </section>
+
+            <div class="action-bar">
+                <div class="action-bar-info">
+                    <p id="deputy-count-info"></p>
+                    <p id="personal-record-display" class="hidden"></p>
+                </div>
+                <div class="action-bar-buttons">
+                    <button class="btn-secondary" id="search-btn" type="button">Cerca un deputato</button>
+                    <button class="btn-primary" id="start-btn" type="button">Inizia l'allenamento</button>
                 </div>
             </div>
-
-            <div class="form-group">
-                <label for="deputy-source-select">Fonte Deputati</label>
-                <div class="custom-select">
-                    <select id="deputy-source-select">
-                        <option value="all">Tutti i deputati (filtrati per gruppo)</option>
-                        <option value="manual">Seleziona manualmente</option>
-                    </select>
-                </div>
-            </div>
-
-            <div id="manual-selection-controls" class="form-group hidden">
-                <button class="btn-secondary-full" id="open-selection-modal-btn">Seleziona Deputati...</button>
-                <p id="selected-count-info" class="info-text">0 deputati selezionati</p>
-            </div>
-
-            <div class="form-group" id="group-select-container">
-                <label for="group-select">Scegli un Gruppo Parlamentare</label>
-                <div class="custom-select">
-                    <select id="group-select"></select>
-                </div>
-            </div>
-
-            <div class="form-group" id="committee-select-container">
-                <label for="committee-select">Scegli una Commissione (Opzionale)</label>
-                <div class="custom-select">
-                    <select id="committee-select"></select>
-                </div>
-            </div>
-
-            <div class="form-group" id="rounds-input-container">
-                <label for="rounds-input">Numero di Deputati da Indovinare</label>
-                <input type="number" id="rounds-input" value="10" min="1" max="100">
-            </div>
-
-            <div class="setup-actions">
-                <button class="btn-primary" id="start-btn">Inizia Allenamento</button>
-                <button class="btn-secondary-full" id="search-btn">Cerca un Deputato</button>
-            </div>
-
-            <p id="deputy-count-info" class="info-text"></p>
         </div>
 
         <div id="game-screen" class="hidden">
@@ -187,11 +217,18 @@
                 </div>
                 <button id="quit-btn" class="btn-secondary">Esci</button>
             </div>
-            <div id="image-container">
-                <img id="deputy-image" src="" alt="Foto del deputato">
+            <div class="progress-track" aria-hidden="true"><div class="progress-fill"></div></div>
+            <div class="play-layout">
+                <div id="image-container">
+                    <img id="deputy-image" src="" alt="Foto del deputato da riconoscere">
+                </div>
+                <div class="play-controls">
+                    <h2 class="play-question">Chi è questo deputato?</h2>
+                    <div id="answers-container" role="group" aria-label="Risposte possibili"></div>
+                    <div id="feedback-text" class="feedback-text" role="status" aria-live="polite"></div>
+                    <p class="play-hint">Da tastiera: premi 1–4 per rispondere.</p>
+                </div>
             </div>
-            <div id="answers-container"></div>
-            <div id="feedback-text" class="feedback-text"></div>
         </div>
 
         <div id="manual-game-screen" class="hidden">
@@ -202,25 +239,33 @@
                 </div>
                 <button id="manual-quit-btn" class="btn-secondary">Esci</button>
             </div>
+            <div class="progress-track" aria-hidden="true"><div class="progress-fill"></div></div>
 
             <div class="manual-layout-grid">
                 <div id="manual-image-container">
                     <img id="manual-deputy-image" src="" alt="Foto del deputato">
                 </div>
                 <div class="manual-controls">
+                    <h2 class="play-question">Chi è questo deputato?</h2>
                     <div id="manual-inputs-container">
-                        <input type="text" id="lastname-input" placeholder="Inserisci il cognome...">
-                        <div class="custom-select" id="group-guess-wrapper">
-                            <select id="group-guess-select"></select>
+                        <div class="form-group">
+                            <label for="lastname-input">Cognome</label>
+                            <input type="text" id="lastname-input" placeholder="Es. Rossi" autocomplete="off" autocapitalize="words">
+                        </div>
+                        <div class="form-group">
+                            <label for="group-guess-select">Gruppo parlamentare</label>
+                            <div class="custom-select" id="group-guess-wrapper">
+                                <select id="group-guess-select"></select>
+                            </div>
                         </div>
                     </div>
                     <div id="hints-container">
-                        <button id="hint-group-btn" class="btn-secondary">Suggerimento: Gruppo</button>
-                        <button id="hint-initial-btn" class="btn-secondary">Suggerimento: Iniziale</button>
+                        <button id="hint-group-btn" class="btn-secondary" type="button">Aiuto: gruppo</button>
+                        <button id="hint-initial-btn" class="btn-secondary" type="button">Aiuto: iniziale</button>
                     </div>
                     <div id="hints-display-area" class="hidden"></div>
-                    <button class="btn-primary" id="submit-manual-answer-btn">Conferma Risposta</button>
-                    <div id="manual-feedback-text" class="feedback-text"></div>
+                    <button class="btn-primary" id="submit-manual-answer-btn" type="button">Conferma risposta</button>
+                    <div id="manual-feedback-text" class="feedback-text" role="status" aria-live="polite"></div>
                 </div>
             </div>
         </div>
@@ -233,17 +278,22 @@
                 </div>
                 <button id="seat-quit-btn" class="btn-secondary">Esci</button>
             </div>
+            <div class="progress-track" aria-hidden="true"><div class="progress-fill"></div></div>
 
             <div class="manual-layout-grid">
                 <div id="seat-image-container">
                     <img id="seat-deputy-image" src="" alt="Foto del deputato">
                 </div>
                 <div class="seat-controls">
+                    <h2 class="play-question">In quale seggio siede?</h2>
                     <div id="seat-inputs-container">
-                        <input type="number" id="seat-input" placeholder="Inserisci il numero seggio..." min="1" max="661">
+                        <div class="form-group">
+                            <label for="seat-input">Numero del seggio</label>
+                            <input type="number" id="seat-input" placeholder="Es. 325" min="1" max="661" inputmode="numeric">
+                        </div>
                     </div>
-                    <button class="btn-primary" id="submit-seat-answer-btn" style="margin-top: 20px;">Conferma Seggio</button>
-                    <div id="seat-feedback-text" class="feedback-text"></div>
+                    <button class="btn-primary" id="submit-seat-answer-btn" type="button">Conferma seggio</button>
+                    <div id="seat-feedback-text" class="feedback-text" role="status" aria-live="polite"></div>
                 </div>
             </div>
         </div>
@@ -256,18 +306,29 @@
                 </div>
                 <button id="click-seat-quit-btn" class="btn-secondary">Esci</button>
             </div>
+            <div class="progress-track" aria-hidden="true"><div class="progress-fill"></div></div>
 
-            <h2 id="click-seat-question-text" style="text-align: center; margin-bottom: 20px; font-size: 1.8rem;"></h2>
+            <h2 id="click-seat-question-text" class="play-question play-question-center"></h2>
             <iframe id="quiz-emiciclo-iframe" src="about:blank" title="Mappa Emiciclo Quiz"></iframe>
-            <div id="click-seat-feedback-text" class="feedback-text"></div>
+            <div id="click-seat-feedback-text" class="feedback-text" role="status" aria-live="polite"></div>
         </div>
 
         <div id="end-screen" class="hidden">
-            <h1>Sessione Terminata!</h1>
-            <p id="final-score-text">Punteggio Finale: 8 / 10</p>
-            <h3>Riepilogo Sessione</h3>
-            <div id="results-summary-container"></div>
-            <button class="btn-primary" id="restart-btn">Allenati Ancora</button>
+            <h1>Allenamento concluso</h1>
+            <div class="kpi-grid">
+                <div class="kpi"><strong id="final-score-text">0 / 0</strong><span id="final-score-label">Risposte corrette</span></div>
+                <div class="kpi"><strong id="final-accuracy-text">0%</strong><span>Precisione</span></div>
+                <div class="kpi"><strong id="final-record-text">–</strong><span id="final-record-label">Miglior risultato</span></div>
+            </div>
+            <h2 class="section-title">Rivedi le risposte</h2>
+            <div id="results-summary-container" role="list"></div>
+            <div class="action-bar">
+                <div class="action-bar-info"><p id="review-info">Ripassa solo i deputati sbagliati per fissarli meglio.</p></div>
+                <div class="action-bar-buttons">
+                    <button class="btn-secondary" id="review-errors-btn" type="button">Ripassa gli errori</button>
+                    <button class="btn-primary" id="restart-btn" type="button">Nuovo allenamento</button>
+                </div>
+            </div>
         </div>
 
         <!-- SEZIONE CERCA DEPUTATO (Con supporto diretto GodMode) -->
@@ -362,59 +423,80 @@
         </div>
 
         <!-- SEZIONE ADMIN: AGGIORNAMENTO DATABASE (Visibile solo in GodMode) -->
-        <div id="admin-panel" class="form-group hidden" style="margin-top: 2rem; padding: 1.5rem; border: 1px solid var(--border-color, #e2e8f0); border-radius: 0.5rem; background-color: var(--surface-color, rgba(99, 102, 241, 0.05));">
-            <h3>Aggiornamento Database Montecitorio</h3>
-            <div class="instructions" style="font-size: 0.9rem; margin-bottom: 1rem;">
-                <h4>Istruzioni per l'estrazione e il download dei dati:</h4>
-                <ol style="padding-left: 1.5rem;">
-                    <li><strong>Anagrafica Deputati (JSON via SPARQL):</strong> Vai sull'<a href="http://dati.camera.it/sparql" target="_blank" rel="noopener noreferrer">Endpoint SPARQL della Camera</a>. Copia e incolla la seguente query, esegui la ricerca e salva il risultato in formato JSON:
-                        <div style="position: relative; margin: 10px 0;">
-<textarea id="sparql-query" readonly aria-label="Query SPARQL per dati Camera" style="width: 100%; height: 250px; font-family: monospace; font-size:12px; padding: 10px; resize: vertical; background: #1e1e1e; color: #d4d4d4; border: 1px solid #ccc; border-radius: 4px;">{{ sparql_query }}</textarea>
-                            <button type="button" id="copy-sparql-btn" data-copy-target="sparql-query" style="position: absolute; top: 10px; right: 25px; padding: 6px 12px; cursor: pointer; border: none; border-radius: 4px; background: #0055A5; color: white; font-weight: bold;">Copia Query</button>
-                        </div>
-                    </li>
-                    <li><strong>Commissioni (facoltativo, query separata più pesante):</strong> stessa procedura con questa query. Se salti questo passaggio restano le commissioni attuali:
-                        <div style="position: relative; margin: 10px 0;">
-<textarea id="sparql-query-committees" readonly aria-label="Query SPARQL per le commissioni" style="width: 100%; height: 170px; font-family: monospace; font-size:12px; padding: 10px; resize: vertical; background: #1e1e1e; color: #d4d4d4; border: 1px solid #ccc; border-radius: 4px;">{{ sparql_query_committees }}</textarea>
-                            <button type="button" data-copy-target="sparql-query-committees" style="position: absolute; top: 10px; right: 25px; padding: 6px 12px; cursor: pointer; border: none; border-radius: 4px; background: #0055A5; color: white; font-weight: bold;">Copia Query</button>
-                        </div>
-                    </li>
-                    <li><strong>Dati Emiciclo (opzionale):</strong> Vai su <a href="https://www.camera.it/deputati/" target="_blank" rel="noopener noreferrer">camera.it/deputati</a> e salva la pagina (Ctrl+S → "Pagina web completa"). Se non lo carichi, i seggi attuali vengono mantenuti.</li>
-                    <li>Carica i file qui sotto per generare la nuova cache: anche la mappa dell'emiciclo viene aggiornata in automatico.</li>
+        <section id="admin-panel" class="admin-panel hidden" aria-labelledby="admin-title">
+            <h2 class="section-title" id="admin-title">Area di amministrazione · Aggiornamento dei dati</h2>
+            <p class="admin-lead">Scarica i dataset aperti della Camera e rigenera deputati, gruppi, commissioni e seggi.</p>
+
+            <div class="kpi-grid kpi-grid-4">
+                <div class="kpi"><strong id="admin-kpi-deputati">–</strong><span>Deputati in carica</span></div>
+                <div class="kpi"><strong id="admin-kpi-seggi">–</strong><span>Con seggio assegnato</span></div>
+                <div class="kpi"><strong id="admin-kpi-gruppi">–</strong><span>Gruppi e componenti</span></div>
+                <div class="kpi"><strong id="admin-kpi-commissioni">–</strong><span>Commissioni e organi</span></div>
+            </div>
+
+            <div class="panel">
+                <h3 class="panel-title">Aggiornamento automatico</h3>
+                <p id="admin-last-update" class="panel-meta">Ultimo aggiornamento: –</p>
+                <ol class="update-steps" id="update-steps" aria-label="Fasi dell'aggiornamento">
+                    <li>Dataset deputati</li><li>Mandati ed elezioni</li><li>Commissioni</li><li>Gruppi</li><li>Seggi</li>
                 </ol>
+                <div id="auto-update-status" class="notice hidden" role="status" aria-live="polite"></div>
+                <button type="button" id="auto-update-btn" class="btn-primary btn-block">Aggiorna ora dai dati della Camera</button>
             </div>
 
-            <div style="margin-bottom: 1rem;">
-                <button type="button" id="auto-update-btn" class="btn-primary" style="width: 100%;">⚡ Aggiorna automaticamente dai server della Camera</button>
-                <div id="auto-update-status" style="margin-top: 6px; font-weight: bold; font-size: 0.9rem; text-align: center;"></div>
-                <p class="info-text" style="font-size: 0.8rem;">Se il download automatico non funziona (server Camera non raggiungibili), usa il caricamento manuale qui sotto.</p>
+            <div class="panel hidden" id="group-changes-panel">
+                <h3 class="panel-title">Cambi di gruppo rilevati</h3>
+                <div class="table-wrap">
+                    <table class="data-table">
+                        <thead><tr><th scope="col">Deputato</th><th scope="col">Da</th><th scope="col">A</th></tr></thead>
+                        <tbody id="group-changes-body"></tbody>
+                    </table>
+                </div>
             </div>
 
-            <form id="upload-data-form" enctype="multipart/form-data" style="display: flex; flex-direction: column; gap: 10px;">
-                <div class="form-group" style="margin-bottom: 0;">
-                    <label for="open-data-file">1. File Open Data (JSON SPARQL):</label>
-                    <input type="file" id="open-data-file" name="open_data" accept=".json,.csv" required style="width: 100%; padding: 8px; border: 1px dashed var(--primary-color, #6366f1); border-radius: 4px; background: transparent; color: inherit;">
-                </div>
-                <div class="form-group" style="margin-bottom: 0;">
-                    <label for="committees-file">2. File Commissioni (JSON/CSV, opzionale):</label>
-                    <input type="file" id="committees-file" name="committees_data" accept=".json,.csv" style="width: 100%; padding: 8px; border: 1px dashed var(--primary-color, #6366f1); border-radius: 4px; background: transparent; color: inherit;">
-                </div>
-                <div class="form-group" style="margin-bottom: 0;">
-                    <label for="emiciclo-file">3. File Emiciclo (HTML/SVG/JSON, opzionale):</label>
-                    <input type="file" id="emiciclo-file" name="emiciclo_data" accept=".html,.htm,.json,.svg" style="width: 100%; padding: 8px; border: 1px dashed var(--primary-color, #6366f1); border-radius: 4px; background: transparent; color: inherit;">
-                </div>
-                <button type="submit" id="submit-upload" class="btn-primary" style="margin-top: 10px;">Genera e Aggiorna Cache</button>
-                <div id="upload-status" style="margin-top: 5px; font-weight: bold; font-size: 0.9rem; text-align: center;"></div>
-            </form>
-        </div>
+            <details class="disclosure">
+                <summary>Caricamento manuale dei file (avanzato)</summary>
+                <div class="disclosure-body">
+                    <p>Usa questa procedura solo se l'aggiornamento automatico non è disponibile.</p>
+                    <ol class="manual-steps">
+                        <li><strong>Anagrafica (obbligatoria):</strong> sull'<a href="https://dati.camera.it/sparql" target="_blank" rel="noopener noreferrer">endpoint SPARQL della Camera</a> esegui questa query e salva il risultato in JSON.
+                            <div class="code-box">
+<textarea id="sparql-query" readonly aria-label="Query SPARQL per l'anagrafica">{{ sparql_query }}</textarea>
+                                <button type="button" class="btn-secondary btn-sm" data-copy-target="sparql-query">Copia query</button>
+                            </div>
+                        </li>
+                        <li><strong>Commissioni (facoltativa):</strong> stessa procedura con questa query.
+                            <div class="code-box">
+<textarea id="sparql-query-committees" readonly aria-label="Query SPARQL per le commissioni">{{ sparql_query_committees }}</textarea>
+                                <button type="button" class="btn-secondary btn-sm" data-copy-target="sparql-query-committees">Copia query</button>
+                            </div>
+                        </li>
+                        <li><strong>Seggi (facoltativa):</strong> salva la pagina <a href="https://www.camera.it/deputati/" target="_blank" rel="noopener noreferrer">camera.it/deputati</a> come "Pagina web completa".</li>
+                    </ol>
 
-        <div style="text-align: center; margin-top: 20px;">
-            <button id="btn-download-offline" class="btn-secondary" style="font-size: 16px; padding: 10px;">
-                📥 Scarica foto per Offline
-            </button>
-            <button id="btn-force-update" class="btn-secondary" style="font-size: 16px; padding: 10px; margin-left: 10px;">
-                🔄 Aggiorna App
-            </button>
+                    <form id="upload-data-form" enctype="multipart/form-data" class="upload-form">
+                        <div class="form-group">
+                            <label for="open-data-file">File anagrafica (JSON/CSV)</label>
+                            <input type="file" id="open-data-file" name="open_data" accept=".json,.csv" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="committees-file">File commissioni (JSON/CSV, facoltativo)</label>
+                            <input type="file" id="committees-file" name="committees_data" accept=".json,.csv">
+                        </div>
+                        <div class="form-group">
+                            <label for="emiciclo-file">Pagina dei seggi (HTML/SVG/JSON, facoltativa)</label>
+                            <input type="file" id="emiciclo-file" name="emiciclo_data" accept=".html,.htm,.json,.svg">
+                        </div>
+                        <button type="submit" id="submit-upload" class="btn-secondary">Carica e aggiorna</button>
+                        <div id="upload-status" role="status" aria-live="polite"></div>
+                    </form>
+                </div>
+            </details>
+        </section>
+
+        <div class="tools-bar" aria-label="Strumenti">
+            <button id="btn-download-offline" class="btn-link" type="button">Scarica le foto per l'uso offline</button>
+            <button id="btn-force-update" class="btn-link" type="button">Aggiorna l'app</button>
             <div id="progress-container" style="display:none; margin-top: 10px;">
                 <progress id="offline-progress" value="0" max="100"></progress>
                 <span id="offline-progress-text">0%</span>
@@ -553,36 +635,36 @@
     </div>
 
     <!-- PULSANTE ATTIVAZIONE GODMODE (In basso a destra o Ctrl+Shift+G) -->
-    <button id="godmode-trigger-btn" title="Accesso GodMode (Ctrl+Shift+G)" style="position: fixed; bottom: 14px; right: 14px; z-index: 999; background: rgba(30, 41, 59, 0.85); color: #fff; border: 1px solid rgba(255,255,255,0.25); border-radius: 50%; width: 42px; height: 42px; cursor: pointer; font-size: 18px; display: flex; align-items: center; justify-content: center; backdrop-filter: blur(4px); box-shadow: 0 4px 12px rgba(0,0,0,0.3);">
-        🔒
-    </button>
+    <button id="godmode-trigger-btn" type="button" title="Area riservata (Ctrl+Shift+G)" aria-label="Area riservata">🔒</button>
 
     <!-- MODALE LOGIN / ACCESSO RAPIDO GODMODE -->
-    <div id="godmode-overlay" class="hidden" style="position: fixed; inset: 0; background: rgba(0,0,0,0.75); z-index: 3000; display: flex; align-items: center; justify-content: center; padding: 15px; backdrop-filter: blur(4px);">
-        <div style="background: var(--surface-color, #1e293b); color: var(--text-color, #f8fafc); width: 100%; max-width: 460px; border-radius: 12px; padding: 24px; position: relative; box-shadow: 0 15px 35px rgba(0,0,0,0.5); border: 1px solid rgba(99, 102, 241, 0.4);">
-            <button id="godmode-close-btn" style="position: absolute; top: 15px; right: 18px; background: transparent; border: none; font-size: 22px; color: inherit; cursor: pointer;">✕</button>
+    <div id="godmode-overlay" class="dialog-overlay hidden">
+        <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="gm-dialog-title">
+            <button id="godmode-close-btn" class="dialog-close" type="button" aria-label="Chiudi">✕</button>
 
-            <!-- VISTA LOGIN -->
             <div id="godmode-login-view">
-                <h2 style="margin-top: 0;">⚡ Terminale GodMode</h2>
-                <p style="font-size: 0.9rem; opacity: 0.85;">Sblocca la modalità amministratore per modificare qualsiasi attributo dei deputati direttamente dalla sezione <strong>"Cerca un Deputato"</strong>.</p>
-                <form id="godmode-login-form" style="display: flex; flex-direction: column; gap: 12px; margin-top: 15px;">
-                    <input type="text" id="gm-username" placeholder="Username identificativo" required autocomplete="off" style="padding: 10px; border-radius: 6px; border: 1px solid #475569; background: rgba(0,0,0,0.2); color: inherit;">
-                    <input type="password" id="gm-password" placeholder="Passphrase di sicurezza" required style="padding: 10px; border-radius: 6px; border: 1px solid #475569; background: rgba(0,0,0,0.2); color: inherit;">
-                    <button type="submit" class="btn-primary" style="margin-top: 5px;">Sblocca GodMode</button>
-                    <div id="gm-login-error" style="color: #ef4444; font-weight: 600; font-size: 0.9rem; text-align: center;"></div>
+                <h2 class="dialog-title" id="gm-dialog-title">Accesso amministratore</h2>
+                <p class="dialog-text">Area riservata alla gestione e all'aggiornamento dei dati.</p>
+                <form id="godmode-login-form" class="dialog-form">
+                    <div class="form-group">
+                        <label for="gm-username">Nome utente</label>
+                        <input type="text" id="gm-username" required autocomplete="username">
+                    </div>
+                    <div class="form-group">
+                        <label for="gm-password">Password</label>
+                        <input type="password" id="gm-password" required autocomplete="current-password">
+                    </div>
+                    <div id="gm-login-error" class="notice notice-error" role="alert"></div>
+                    <button type="submit" class="btn-primary btn-block">Accedi</button>
                 </form>
             </div>
 
-            <!-- VISTA STATO ATTIVO -->
-            <div id="godmode-active-view" class="hidden" style="text-align: center;">
-                <h2 style="margin-top: 0; color: #10b981;">🔓 GodMode Attiva</h2>
-                <p style="font-size: 0.92rem; opacity: 0.9; margin-bottom: 20px;">
-                    Ora puoi andare in <strong>"Cerca un Deputato"</strong>, cliccare su qualsiasi scheda e modificare tutti i suoi dati (Nome, Cognome, Gruppo, Seggio, Commissioni, Collegio, Foto e Stato).
-                </p>
-                <div style="display: flex; flex-direction: column; gap: 10px;">
-                    <button type="button" id="gm-goto-search-btn" class="btn-primary">Vai a Cerca e Modifica Deputato</button>
-                    <button type="button" id="gm-logout-btn" class="btn-secondary" style="background: #ef4444; color: #fff; border: none;">Disattiva GodMode</button>
+            <div id="godmode-active-view" class="hidden">
+                <h2 class="dialog-title">Accesso effettuato</h2>
+                <p class="dialog-text">In <strong>Cerca un deputato</strong> puoi aprire qualsiasi scheda e modificarne i dati. L'area di aggiornamento è nella pagina iniziale, sotto il riquadro principale.</p>
+                <div class="dialog-actions">
+                    <button type="button" id="gm-goto-search-btn" class="btn-primary btn-block">Vai a Cerca e modifica</button>
+                    <button type="button" id="gm-logout-btn" class="btn-danger-outline btn-block">Esci dall'area riservata</button>
                 </div>
             </div>
         </div>

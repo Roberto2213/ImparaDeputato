@@ -273,11 +273,13 @@ document.addEventListener('DOMContentLoaded', () => {
         isGodMode = authenticated;
 
         if (gmTriggerBtn) {
-            gmTriggerBtn.textContent = isGodMode ? '⚡' : '🔒';
-            gmTriggerBtn.style.background = isGodMode ? '#10b981' : 'rgba(30, 41, 59, 0.85)';
+            gmTriggerBtn.textContent = isGodMode ? '⚙' : '🔒';
+            gmTriggerBtn.classList.toggle('is-active', isGodMode);
+            gmTriggerBtn.setAttribute('aria-label', isGodMode ? 'Area riservata (accesso effettuato)' : 'Area riservata');
         }
         if (adminPanel) {
             adminPanel.classList.toggle('hidden', !isGodMode);
+            if (isGodMode) loadAdminMeta();
         }
         if (searchGodmodeBanner) {
             searchGodmodeBanner.classList.toggle('hidden', !isGodMode);
@@ -478,7 +480,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 window.location.reload(true);
             } catch (err) {
                 alert("Errore durante l'aggiornamento. Ricarica manualmente.");
-                btnForceUpdate.innerText = "🔄 Aggiorna App";
+                btnForceUpdate.innerText = "Aggiorna l'app";
                 btnForceUpdate.disabled = false;
             }
         });
@@ -730,10 +732,14 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         shuffleArray(availableDeputies);
-        sessionDeputies = (source === 'all')
+        launchSession((source === 'all')
             ? availableDeputies.slice(0, Math.min(totalRounds, availableDeputies.length))
-            : availableDeputies;
+            : availableDeputies);
+    }
 
+    /** Avvia una sessione con un elenco di deputati già scelto (usato anche da "Ripassa gli errori"). */
+    function launchSession(deputies) {
+        sessionDeputies = deputies;
         totalRounds = sessionDeputies.length;
         currentQuestionIndex = 0;
         score = 0;
@@ -810,7 +816,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const button = document.createElement('button');
             button.className = 'answer-btn';
             button.dataset.deputyId = option.id;
-            button.innerHTML = `<span class="name">${escapeHtml(option.name)}</span><span class="group">${escapeHtml(option.group)}</span>`;
+            button.innerHTML = `<span class="answer-key" aria-hidden="true">${answersContainer.children.length + 1}</span><span class="answer-text"><span class="name">${escapeHtml(option.name)}</span><span class="group">${escapeHtml(option.group)}</span></span>`;
             button.onclick = () => handleAnswer(option.id === correctDeputy.id, button);
             answersContainer.appendChild(button);
         });
@@ -1200,9 +1206,41 @@ document.addEventListener('DOMContentLoaded', () => {
         clickSeatGameScreen.classList.add('hidden');
         endScreen.classList.remove('hidden');
 
-        finalScoreText.textContent = (currentGameMode === 'click-seat')
-            ? `Punteggio Finale: ${score} Punti`
-            : `${score} / ${totalRounds}`;
+        document.querySelectorAll('.progress-fill').forEach(el => { el.style.width = '100%'; });
+        const correctCount = sessionResults.filter(r => r.correct).length;
+        const accuracy = totalRounds ? Math.round((correctCount / totalRounds) * 100) : 0;
+        const scoreLabel = document.getElementById('final-score-label');
+        if (currentGameMode === 'click-seat') {
+            finalScoreText.textContent = `${score} pt`;
+            scoreLabel.textContent = `Punti (${correctCount} su ${totalRounds} esatti)`;
+        } else {
+            finalScoreText.textContent = `${score} / ${totalRounds}`;
+            scoreLabel.textContent = 'Risposte corrette';
+        }
+        document.getElementById('final-accuracy-text').textContent = `${accuracy}%`;
+
+        const modeName = MODE_LABELS[currentGameMode] || currentGameMode;
+        const previousBest = getRecord(currentGameMode);
+        const countsForRecord = !reviewMode && totalRounds >= MIN_ROUNDS_FOR_RECORD;
+        const isNewRecord = countsForRecord && (previousBest === null || accuracy > previousBest);
+        if (isNewRecord) setRecord(currentGameMode, accuracy);
+        const recordText = document.getElementById('final-record-text');
+        const recordLabel = document.getElementById('final-record-label');
+        if (isNewRecord) {
+            recordText.textContent = 'Nuovo record!';
+            recordLabel.textContent = `Precisione migliore in modalità ${modeName}`;
+        } else {
+            recordText.textContent = previousBest === null ? '–' : `${previousBest}%`;
+            recordLabel.textContent = countsForRecord
+                ? `Record in modalità ${modeName}`
+                : `Record in modalità ${modeName} (conta da ${MIN_ROUNDS_FOR_RECORD} domande, ripasso escluso)`;
+        }
+
+        const wrong = sessionResults.filter(r => !r.correct).length;
+        reviewErrorsBtn.disabled = wrong === 0;
+        reviewErrorsBtn.textContent = wrong ? `Ripassa gli errori (${wrong})` : 'Nessun errore da ripassare';
+        reviewMode = false;
+        updateRecordDisplay();
 
         renderEndGameSummary();
     }
@@ -1219,18 +1257,18 @@ document.addEventListener('DOMContentLoaded', () => {
                 ? `${result.deputy.cognome.toUpperCase()} ${result.deputy.nome || ''}`.trim()
                 : (rawCognome.toUpperCase() + ' ' + result.deputy.name.split(' ').slice(1).join(' ')).trim());
             const iconClass = result.correct ? 'correct' : 'incorrect';
-            const icon = result.correct ? '✔️' : '❌';
             const pointsTag = (result.points !== undefined && currentGameMode === 'click-seat')
                 ? ` <span style="font-size: 0.85em; color: var(--text-secondary);">(${result.points} pt)</span>`
                 : '';
 
+            item.setAttribute('role', 'listitem');
             item.innerHTML = `
-                <img src="${escapeHtml(result.deputy.photo_url)}" class="result-summary-thumb" alt="${escapeHtml(result.deputy.name)}" loading="lazy">
+                <img src="${escapeHtml(result.deputy.photo_url)}" class="result-summary-thumb" alt="" loading="lazy">
                 <div class="result-summary-info">
                     <div class="name">${formattedName}${pointsTag}</div>
                     <div class="group">${escapeHtml(result.deputy.group)}</div>
                 </div>
-                <div class="result-summary-icon ${iconClass}">${icon}</div>
+                <span class="result-chip ${iconClass}">${result.correct ? 'Corretta' : 'Sbagliata'}</span>
             `;
             resultsSummaryContainer.appendChild(item);
         });
@@ -1297,16 +1335,16 @@ document.addEventListener('DOMContentLoaded', () => {
                 await Promise.all(targets.slice(i, i + batchSize).map(fetchImage));
             }
 
-            btn.innerText = "✅ Fatto!";
+            btn.innerText = "Foto scaricate";
             alert(`Download completato! ${successCount}/${total} immagini pronte per l'offline.`);
         } catch (err) {
             console.error(err);
-            btn.innerText = "❌ Errore";
+            btn.innerText = "Errore nel download";
             alert(`Errore durante il download: ${err.message}`);
         } finally {
             setTimeout(() => {
                 btn.disabled = false;
-                btn.innerText = "📥 Scarica foto per Offline";
+                btn.innerText = "Scarica le foto per l'uso offline";
             }, 2000);
         }
     });
@@ -1324,8 +1362,11 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function updateGameHeader() {
-        const progress = `Domanda ${currentQuestionIndex + 1} / ${totalRounds}`;
+        const shown = Math.min(currentQuestionIndex + 1, totalRounds);
+        const progress = `Domanda ${shown} di ${totalRounds}`;
         const scoreTextContent = `Punteggio: ${score}`;
+        const pct = totalRounds ? Math.round((currentQuestionIndex / totalRounds) * 100) : 0;
+        document.querySelectorAll('.progress-fill').forEach(el => { el.style.width = `${pct}%`; });
 
         if (currentGameMode === 'classic') {
             progressText.textContent = progress;
@@ -1350,7 +1391,75 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // Event Listeners
-    startBtn.addEventListener('click', startTraining);
+    // --- Schede modalità, record personali, ripasso errori, tastiera ---
+    const MODE_LABELS = { classic: 'Classica', manual: 'Manuale', seat: 'Indovina il seggio', 'click-seat': 'Clicca il seggio' };
+    const MIN_ROUNDS_FOR_RECORD = 5;
+    const reviewErrorsBtn = document.getElementById('review-errors-btn');
+    const personalRecordDisplay = document.getElementById('personal-record-display');
+    let reviewMode = false;
+
+    function getRecord(mode) {
+        let raw = null;
+        try { raw = localStorage.getItem(`record:${mode}`); } catch (e) { /* storage non disponibile */ }
+        const v = parseInt(raw, 10);
+        return Number.isFinite(v) ? v : null;
+    }
+    function setRecord(mode, value) {
+        try { localStorage.setItem(`record:${mode}`, String(value)); } catch (e) { /* storage pieno o disattivato */ }
+    }
+    function updateRecordDisplay() {
+        const mode = gameModeSelect.value;
+        const best = getRecord(mode);
+        personalRecordDisplay.classList.toggle('hidden', best === null);
+        if (best !== null) personalRecordDisplay.textContent = `Il tuo record in modalità ${MODE_LABELS[mode]}: ${best}% di risposte esatte`;
+    }
+
+    const modeCards = Array.from(document.querySelectorAll('.mode-card'));
+    function selectMode(mode) {
+        gameModeSelect.value = mode;
+        modeCards.forEach(card => {
+            const on = card.dataset.mode === mode;
+            card.setAttribute('aria-checked', on ? 'true' : 'false');
+            card.tabIndex = on ? 0 : -1;
+        });
+        gameModeSelect.dispatchEvent(new Event('change'));
+        updateRecordDisplay();
+    }
+    modeCards.forEach((card, i) => {
+        card.addEventListener('click', () => selectMode(card.dataset.mode));
+        card.addEventListener('keydown', (e) => {
+            const dir = (e.key === 'ArrowRight' || e.key === 'ArrowDown') ? 1
+                : (e.key === 'ArrowLeft' || e.key === 'ArrowUp') ? -1 : 0;
+            if (!dir) return;
+            e.preventDefault();
+            const next = modeCards[(i + dir + modeCards.length) % modeCards.length];
+            selectMode(next.dataset.mode);
+            next.focus();
+        });
+    });
+    selectMode(gameModeSelect.value || 'classic');
+
+    reviewErrorsBtn.addEventListener('click', () => {
+        const wrong = sessionResults.filter(r => !r.correct).map(r => r.deputy);
+        if (!wrong.length) return;
+        shuffleArray(wrong);
+        reviewMode = true;
+        launchSession(wrong);
+    });
+
+    // Modalità Classica: tasti 1-4 per rispondere
+    document.addEventListener('keydown', (e) => {
+        if (gameScreen.classList.contains('hidden') || e.ctrlKey || e.metaKey || e.altKey) return;
+        const tag = (document.activeElement && document.activeElement.tagName) || '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        const n = parseInt(e.key, 10);
+        if (n >= 1 && n <= 4) {
+            const btn = answersContainer.querySelectorAll('.answer-btn')[n - 1];
+            if (btn && !btn.disabled) btn.click();
+        }
+    });
+
+    startBtn.addEventListener('click', () => { reviewMode = false; startTraining(); });
     restartBtn.addEventListener('click', restartTraining);
     quitBtn.addEventListener('click', quitGame);
     manualQuitBtn.addEventListener('click', quitManualGame);
@@ -1412,21 +1521,18 @@ document.addEventListener('DOMContentLoaded', () => {
             const submitBtn = document.getElementById('submit-upload');
             const statusDiv = document.getElementById('upload-status');
             submitBtn.disabled = true;
-            statusDiv.textContent = 'Aggiornamento cache sul server in corso...';
-            statusDiv.style.color = '#f59e0b';
+            showNotice(statusDiv, 'info', 'Aggiornamento dei dati sul server in corso…');
 
             try {
                 const result = await fetchJson('/api/update_cache', {
                     method: 'POST',
                     body: new FormData(uploadDataForm)
                 });
-                statusDiv.style.color = '#10b981';
-                statusDiv.textContent = '✅ ' + result.message;
+                showNotice(statusDiv, 'success', escapeHtml(result.message));
                 await loadData();
                 uploadDataForm.reset();
             } catch (error) {
-                statusDiv.style.color = '#ef4444';
-                statusDiv.textContent = error.status ? `Errore: ${error.message}` : 'Errore di connessione al server.';
+                showNotice(statusDiv, 'error', escapeHtml(error.status ? `Errore: ${error.message}` : 'Errore di connessione al server.'));
             } finally {
                 submitBtn.disabled = false;
             }
@@ -1436,6 +1542,59 @@ document.addEventListener('DOMContentLoaded', () => {
     const autoUpdateBtn = document.getElementById('auto-update-btn');
     const autoUpdateStatus = document.getElementById('auto-update-status');
 
+    const updateSteps = Array.from(document.querySelectorAll('#update-steps li'));
+    const groupChangesPanel = document.getElementById('group-changes-panel');
+    const groupChangesBody = document.getElementById('group-changes-body');
+
+    /** kind: 'info' | 'success' | 'warning' | 'error' */
+    function showNotice(el, kind, html) {
+        el.className = `notice notice-${kind}`;
+        el.innerHTML = html;
+    }
+
+    function setSteps(state) {
+        updateSteps.forEach(li => {
+            li.classList.toggle('is-done', state === 'done');
+            li.classList.toggle('is-running', state === 'running');
+        });
+    }
+
+    function formatDate(iso) {
+        if (!iso) return '–';
+        const d = new Date(iso);
+        return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('it-IT', { dateStyle: 'long', timeStyle: 'short' });
+    }
+
+    async function loadAdminMeta() {
+        try {
+            const meta = await fetchJson('/api/meta');
+            document.getElementById('admin-kpi-deputati').textContent = meta.deputati_in_carica;
+            document.getElementById('admin-kpi-seggi').textContent = meta.con_seggio;
+            document.getElementById('admin-kpi-gruppi').textContent = meta.gruppi;
+            document.getElementById('admin-kpi-commissioni').textContent = meta.commissioni;
+            document.getElementById('admin-last-update').textContent = `Ultimo aggiornamento dei dati: ${formatDate(meta.updated_at)}`;
+        } catch (err) { /* i riquadri restano con il trattino */ }
+    }
+
+    function renderUpdateResult(status) {
+        const summary = status.summary || {};
+        if (status.state === 'done') {
+            setSteps('done');
+            let html = `<strong>Aggiornamento completato.</strong> ${escapeHtml(status.message || '')}`;
+            if (summary.fonte) html += `<br><span class="notice-meta">Fonte: ${escapeHtml(summary.fonte)}${summary.gruppi_da_elenco_camera !== undefined ? ` · gruppi dall'elenco della Camera: ${summary.gruppi_da_elenco_camera}` : ''}</span>`;
+            showNotice(autoUpdateStatus, summary.avviso ? 'warning' : 'success', html);
+        } else {
+            setSteps('');
+            showNotice(autoUpdateStatus, 'error', `<strong>Aggiornamento non riuscito.</strong> ${escapeHtml(status.message || '')}`);
+        }
+        const changes = summary.elenco_cambi_gruppo || [];
+        groupChangesPanel.classList.toggle('hidden', changes.length === 0);
+        groupChangesBody.innerHTML = changes.map(c => `
+            <tr><td>${escapeHtml(c.nome)}</td>
+                <td><span class="tag tag-old">${escapeHtml(c.da)}</span></td>
+                <td><span class="tag tag-new">${escapeHtml(c.a)}</span></td></tr>`).join('');
+    }
+
     async function pollAutoUpdate() {
         try {
             const status = await fetchJson('/api/godmode/auto_update');
@@ -1444,28 +1603,31 @@ document.addEventListener('DOMContentLoaded', () => {
                 return;
             }
             autoUpdateBtn.disabled = false;
-            autoUpdateStatus.style.color = status.state === 'done' ? '#10b981' : '#ef4444';
-            autoUpdateStatus.textContent = (status.state === 'done' ? '✅ ' : '❌ ') + (status.message || '');
-            if (status.state === 'done') await loadData();
+            renderUpdateResult(status);
+            if (status.state === 'done') {
+                await loadData();
+                await loadAdminMeta();
+            }
         } catch (err) {
             autoUpdateBtn.disabled = false;
-            autoUpdateStatus.style.color = '#ef4444';
-            autoUpdateStatus.textContent = `Errore: ${err.message}`;
+            setSteps('');
+            showNotice(autoUpdateStatus, 'error', `Errore: ${escapeHtml(err.message)}`);
         }
     }
 
     if (autoUpdateBtn) {
         autoUpdateBtn.addEventListener('click', async () => {
             autoUpdateBtn.disabled = true;
-            autoUpdateStatus.style.color = '#f59e0b';
-            autoUpdateStatus.textContent = '⏳ Download dai server della Camera in corso (può richiedere fino a 2 minuti)...';
+            setSteps('running');
+            groupChangesPanel.classList.add('hidden');
+            showNotice(autoUpdateStatus, 'info', '<strong>Aggiornamento in corso.</strong> Download dai server della Camera: può richiedere fino a 2 minuti.');
             try {
                 await fetchJson('/api/godmode/auto_update', { method: 'POST' });
             } catch (err) {
                 if (err.status !== 409) {
                     autoUpdateBtn.disabled = false;
-                    autoUpdateStatus.style.color = '#ef4444';
-                    autoUpdateStatus.textContent = `Errore: ${err.message}`;
+                    setSteps('');
+                    showNotice(autoUpdateStatus, 'error', `Errore: ${escapeHtml(err.message)}`);
                     return;
                 }
             }
