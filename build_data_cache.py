@@ -91,6 +91,19 @@ WHERE {
   MINUS { ?aderisce ocd:endDate ?fineAdesione }
 }""" % {"leg": _LEG_URI}
 
+# Query gruppi: solo persona + gruppo di adesione in corso (i dataset in triple non contengono i gruppi dei deputati)
+SPARQL_QUERY_GROUPS = _SPARQL_PREFIXES + """SELECT DISTINCT ?persona ?nomeGruppo
+WHERE {
+  ?persona ocd:rif_mandatoCamera ?mandato; a foaf:Person.
+  ?d a ocd:deputato; ocd:aderisce ?aderisce;
+     ocd:rif_leg %(leg)s;
+     ocd:rif_mandatoCamera ?mandato.
+  MINUS { ?mandato ocd:endDate ?fineMandato. }
+  ?aderisce ocd:rif_gruppoParlamentare ?gruppo.
+  ?gruppo dc:title ?nomeGruppo.
+  MINUS { ?aderisce ocd:endDate ?fineAdesione }
+}""" % {"leg": _LEG_URI}
+
 # Query 2: commissioni (separata: è la parte più pesante e può fallire senza bloccare l'aggiornamento)
 SPARQL_QUERY_COMMITTEES = _SPARQL_PREFIXES + """SELECT DISTINCT ?persona ?commissione
 WHERE {
@@ -525,11 +538,32 @@ def merge_committees(deputies: list[dict], previous: Optional[dict]) -> None:
         d["committees"] = sort_committees(merged)
 
 
-def fill_groups(deputies: list[dict], previous: Optional[dict], entries: Optional[list[dict]]) -> int:
+def apply_groups(deputies: list[dict], text: str) -> int:
+    """Assegna il gruppo corrente (risultato di SPARQL_QUERY_GROUPS) ai deputati, per ID persona. Restituisce quanti sono cambiati."""
+    by_id = {d["id"]: d for d in deputies}
+    changed = 0
+    seen: set[str] = set()
+    for row in _rows_from_open_data(text):
+        pid = _extract_person_id(row.get("persona", ""), row.get("d", ""))
+        raw = row.get("nomeGruppo", "")
+        if pid not in by_id or pid in seen or not raw:
+            continue
+        seen.add(pid)
+        group = clean_group_name(raw)
+        if by_id[pid].get("group") and by_id[pid]["group"] != group:
+            changed += 1
+        by_id[pid]["group"] = group
+        by_id[pid]["simple_group"] = parse_simple_group(group)
+    return changed
+
+
+def fill_groups(deputies: list[dict], previous: Optional[dict], entries: Optional[list[dict]]) -> dict:
     """
-    Il gruppo parlamentare non è nei dataset in triple: lo si ricava (1) dal gruppo già noto in cache,
-    (2) dal gruppo mostrato sul seggio dell'emiciclo, tradotto con i nomi dei gruppi già in cache.
-    Restituisce quanti deputati restano senza gruppo noto (assegnati a MISTO).
+    I dataset in triple non contengono il gruppo dei deputati. Ordine di priorità per chi non l'ha già:
+      1. gruppo indicato sul seggio della pagina emiciclo (aggiornato), tradotto con i nomi già noti;
+      2. gruppo già in cache (può essere vecchio);
+      3. MISTO.
+    Restituisce i contatori {'da_emiciclo', 'da_cache', 'sconosciuti', 'cambiati'}.
     """
     prev_deps = (previous or {}).get("deputies", [])
     prev_by_id = {str(d.get("id")): d for d in prev_deps if d.get("id")}
@@ -540,25 +574,28 @@ def fill_groups(deputies: list[dict], previous: Optional[dict], entries: Optiona
     seat_code = {e["person_id"]: e["code"] for e in (entries or []) if e.get("person_id") and e.get("code")}
     name_code = {fold(e["name"]): e["code"] for e in (entries or []) if e.get("name") and e.get("code")}
 
-    unknown = 0
+    stats = {"da_emiciclo": 0, "da_cache": 0, "sconosciuti": 0, "cambiati": 0}
     for d in deputies:
         if d.get("group"):
             continue
         old = prev_by_id.get(d["id"])
         code = seat_code.get(d["id"]) or name_code.get(fold(d["name"]), "")
-        if code and code.upper() in code_to_group:
-            d["group"], d["simple_group"] = code_to_group[code.upper()]
+        if code:
+            if code.upper() in code_to_group:
+                d["group"], d["simple_group"] = code_to_group[code.upper()]
+            else:
+                d["group"], d["simple_group"] = code, parse_simple_group(code)
+            stats["da_emiciclo"] += 1
         elif old and old.get("group"):
             d["group"] = old["group"]
             d["simple_group"] = old.get("simple_group") or parse_simple_group(old["group"])
-        elif code:
-            d["group"] = code
-            d["simple_group"] = parse_simple_group(code)
+            stats["da_cache"] += 1
         else:
-            d["group"] = "MISTO"
-            d["simple_group"] = "Gruppo Misto"
-            unknown += 1
-    return unknown
+            d["group"], d["simple_group"] = "MISTO", "Gruppo Misto"
+            stats["sconosciuti"] += 1
+        if old and old.get("group") and old["group"] != d["group"]:
+            stats["cambiati"] += 1
+    return stats
 
 
 # --------------------------------------------------------------------------
@@ -892,6 +929,7 @@ def update_from_dumps(
     emiciclo_text: Optional[str],
     cache_path: str = DEFAULT_CACHE_FILE,
     seggi_path: str = DEFAULT_SEGGI_FILE,
+    groups_text: Optional[str] = None,
 ) -> dict:
     """
     Pipeline dai dataset in triple della Camera. `dumps` usa le chiavi di DUMP_DATASETS;
@@ -912,11 +950,20 @@ def update_from_dumps(
         for d in deputies:
             if old.get(d["id"]):
                 d["constituency"] = old[d["id"]]
-    unknown_groups = fill_groups(deputies, previous, entries)
+    groups_changed = apply_groups(deputies, groups_text) if groups_text else 0
+    old_g = {str(d.get("id")): d.get("group") for d in (previous or {}).get("deputies", [])}
+    already = {d["id"] for d in deputies if d.get("group")}
+    gstats = fill_groups(deputies, previous, entries)
+    unknown_groups = gstats["sconosciuti"]
+    groups_changed = sum(1 for d in deputies if d["id"] in already and old_g.get(d["id"]) and old_g[d["id"]] != d["group"]) + gstats["cambiati"]
     merge_committees(deputies, previous)
     summary = _finalize(deputies, entries, previous, cache_path, seggi_path)
     summary["gruppo_sconosciuto"] = unknown_groups
     summary["fonte"] = "dataset in triple"
+    summary["gruppi_aggiornati"] = bool(groups_text) or gstats["da_emiciclo"] > 0
+    summary["gruppi_da_emiciclo"] = gstats["da_emiciclo"]
+    summary["gruppi_da_cache_vecchia"] = gstats["da_cache"]
+    summary["cambi_gruppo"] = groups_changed
     return summary
 
 
@@ -1066,7 +1113,13 @@ def auto_update(cache_path: str = DEFAULT_CACHE_FILE, seggi_path: str = DEFAULT_
     try:
         dumps, dump_warnings = fetch_dumps()
         warnings.extend(dump_warnings)
-        summary = update_from_dumps(dumps, emiciclo, cache_path, seggi_path)
+        groups: Optional[str] = None
+        try:
+            groups = fetch_sparql(SPARQL_QUERY_GROUPS, delays=(5, 15))
+        except RuntimeError as e:
+            logger.warning("Gruppi non scaricati (%s): mantengo quelli in cache.", e)
+            logger.info("SPARQL gruppi non disponibile: uso il gruppo indicato sui seggi dell'emiciclo.")
+        summary = update_from_dumps(dumps, emiciclo, cache_path, seggi_path, groups_text=groups)
     except (RuntimeError, DataFormatError) as e:
         logger.warning("Dataset in triple non utilizzabili (%s): provo con SPARQL.", e)
         warnings.append("dataset in triple non disponibili: usato SPARQL")
@@ -1082,6 +1135,8 @@ def auto_update(cache_path: str = DEFAULT_CACHE_FILE, seggi_path: str = DEFAULT_
 
     if not summary["seggi_aggiornati"]:
         warnings.append("Seggi non scaricabili in automatico: mantenuti quelli precedenti. Carica la pagina emiciclo manualmente.")
+    if summary.get("fonte") == "dataset in triple" and not summary.get("gruppi_aggiornati"):
+        warnings.append("Gruppi parlamentari NON aggiornati: i dataset non li contengono e la pagina emiciclo non li ha forniti; restano quelli in cache.")
     if summary.get("gruppo_sconosciuto"):
         warnings.append(f"{summary['gruppo_sconosciuto']} deputati nuovi senza gruppo noto (assegnati a MISTO).")
     if warnings:
