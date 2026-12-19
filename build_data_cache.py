@@ -538,6 +538,25 @@ def merge_committees(deputies: list[dict], previous: Optional[dict]) -> None:
         d["committees"] = sort_committees(merged)
 
 
+def parse_gruppi_dump(text: str) -> dict[str, tuple[str, str]]:
+    """{codice colore (come sull'emiciclo): (nome ufficiale, gruppo semplificato)} dal dataset 'Gruppi parlamentari'."""
+    result: dict[str, tuple[str, str]] = {}
+    for subj, props in _index_triples(text).items():
+        if not re.search(r"/gr\d+$", subj):
+            continue
+        title = _first(props, "title") or _first(props, "label")
+        if not title:
+            continue
+        name = clean_group_name(title)
+        if not name.count("(") == name.count(")"):
+            name += ")"
+        if name.upper() == "MISTO (MISTO)":
+            name = "MISTO"
+        simple = parse_simple_group(name)
+        result.setdefault(group_code(name, simple).upper(), (name, simple))
+    return result
+
+
 def apply_groups(deputies: list[dict], text: str) -> int:
     """Assegna il gruppo corrente (risultato di SPARQL_QUERY_GROUPS) ai deputati, per ID persona. Restituisce quanti sono cambiati."""
     by_id = {d["id"]: d for d in deputies}
@@ -557,7 +576,7 @@ def apply_groups(deputies: list[dict], text: str) -> int:
     return changed
 
 
-def fill_groups(deputies: list[dict], previous: Optional[dict], entries: Optional[list[dict]]) -> dict:
+def fill_groups(deputies: list[dict], previous: Optional[dict], entries: Optional[list[dict]], official: Optional[dict] = None) -> dict:
     """
     I dataset in triple non contengono il gruppo dei deputati. Ordine di priorità per chi non l'ha già:
       1. gruppo indicato sul seggio della pagina emiciclo (aggiornato), tradotto con i nomi già noti;
@@ -567,7 +586,7 @@ def fill_groups(deputies: list[dict], previous: Optional[dict], entries: Optiona
     """
     prev_deps = (previous or {}).get("deputies", [])
     prev_by_id = {str(d.get("id")): d for d in prev_deps if d.get("id")}
-    code_to_group: dict[str, tuple[str, str]] = {}
+    code_to_group: dict[str, tuple[str, str]] = dict(official or {})   # nomi ufficiali dal dataset gruppi
     for d in prev_deps:
         if d.get("group"):
             code_to_group.setdefault(group_code(d["group"], d.get("simple_group")).upper(), (d["group"], d.get("simple_group") or parse_simple_group(d["group"])))
@@ -953,7 +972,8 @@ def update_from_dumps(
     groups_changed = apply_groups(deputies, groups_text) if groups_text else 0
     old_g = {str(d.get("id")): d.get("group") for d in (previous or {}).get("deputies", [])}
     already = {d["id"] for d in deputies if d.get("group")}
-    gstats = fill_groups(deputies, previous, entries)
+    official = parse_gruppi_dump(dumps["gruppi"]) if dumps.get("gruppi") else None
+    gstats = fill_groups(deputies, previous, entries, official)
     unknown_groups = gstats["sconosciuti"]
     groups_changed = sum(1 for d in deputies if d["id"] in already and old_g.get(d["id"]) and old_g[d["id"]] != d["group"]) + gstats["cambiati"]
     merge_committees(deputies, previous)
@@ -1079,7 +1099,7 @@ def fetch_dump(key: str, session=None) -> str:
     return dump_text_from_bytes(data)
 
 
-def fetch_dumps(keys: Iterable[str] = ("deputati", "mandati", "elezioni", "organi")) -> tuple[dict[str, str], list[str]]:
+def fetch_dumps(keys: Iterable[str] = ("deputati", "mandati", "elezioni", "organi", "gruppi")) -> tuple[dict[str, str], list[str]]:
     """Scarica i dataset richiesti. Restituisce (testi scaricati, avvisi per quelli falliti)."""
     session = _http_session()
     texts: dict[str, str] = {}
