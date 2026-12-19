@@ -16,6 +16,7 @@ from typing import Any, Optional
 from flask import Flask, jsonify, render_template, request, send_from_directory, session
 from werkzeug.security import check_password_hash
 
+import admin_overrides as ovr
 import build_data_cache as bdc
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -25,6 +26,9 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 CACHE_FILE = bdc.DEFAULT_CACHE_FILE
 SEGGI_FILE = bdc.DEFAULT_SEGGI_FILE
+# Modifiche manuali dell'amministratore: file separato, per sopravvivere agli aggiornamenti dei dati.
+# Su Render va messo su un disco persistente (variabile DATA_DIR o OVERRIDES_FILE).
+OVERRIDES_FILE = os.environ.get("OVERRIDES_FILE") or os.path.join(os.environ.get("DATA_DIR") or BASE_DIR, "admin_overrides.json")
 UPDATE_STATUS_FILE = os.path.join(tempfile.gettempdir(), "imparadeputato_update_status.json")
 ND = bdc.ND
 
@@ -126,6 +130,7 @@ class DataStore:
             logger.error("Cache illeggibile (%s): continuo con i dati in memoria.", e)
             return
         self._deputies = [_normalize_deputy(d, i) for i, d in enumerate(raw.get("deputies", []))]
+        ovr.apply(self._deputies, ovr.load(OVERRIDES_FILE))
         self._committees = bdc.sort_committees(
             list(raw.get("committees", [])) + [c for d in self._deputies for c in d["committees"]]
         )
@@ -388,10 +393,14 @@ def godmode_update_deputy():
         if target is None:
             return jsonify({"error": "Deputato non trovato nel database."}), 404
 
+        before = [dict(d) for d in deputies]
         error = _apply_edit(target, payload, deputies)
         if error:
             return jsonify({"error": error}), 400
         try:
+            overrides = ovr.load(OVERRIDES_FILE)
+            if ovr.record(overrides, before, deputies):
+                ovr.save(OVERRIDES_FILE, overrides)
             store.save(deputies)
         except OSError:
             logger.exception("Errore salvataggio GodMode")
@@ -442,6 +451,7 @@ def update_cache():
                 summary = bdc.update_from_texts(
                     bdc.read_text_file(od_path), em_text, CACHE_FILE, SEGGI_FILE, committees_text
                 )
+                _reapply_overrides(summary)
         except bdc.DataFormatError as e:
             return jsonify({"error": str(e)}), 422
         except Exception:
@@ -449,6 +459,21 @@ def update_cache():
             return jsonify({"error": "Errore interno nell'elaborazione dei file."}), 500
 
     return jsonify({"success": True, "message": _summary_message(summary), "summary": summary})
+
+
+def _reapply_overrides(summary: dict) -> None:
+    """Dopo un aggiornamento dei dati rimette le modifiche dell'amministratore ancora valide."""
+    overrides = ovr.load(OVERRIDES_FILE)
+    if not overrides:
+        return
+    # si parte dai dati appena scaricati, non da quelli già modificati in memoria
+    raw = bdc.load_cache(CACHE_FILE)
+    deputies = [_normalize_deputy(d, i) for i, d in enumerate(raw.get("deputies", []))]
+    applied, dropped = ovr.apply(deputies, overrides, prune=True)
+    ovr.save(OVERRIDES_FILE, overrides)
+    store.save(deputies)
+    summary["modifiche_admin_riapplicate"] = applied
+    summary["modifiche_admin_superate"] = dropped
 
 
 def _summary_message(summary: dict) -> str:
@@ -463,6 +488,10 @@ def _summary_message(summary: dict) -> str:
         msg += " Commissioni non presenti nei nuovi dati: mantenute quelle precedenti."
     if summary.get("avviso"):
         msg += " " + summary["avviso"]
+    if summary.get("modifiche_admin_riapplicate"):
+        msg += f" Modifiche manuali riapplicate: {summary['modifiche_admin_riapplicate']}."
+    if summary.get("modifiche_admin_superate"):
+        msg += " Modifiche manuali superate dai nuovi dati ufficiali: " + ", ".join(summary["modifiche_admin_superate"][:10]) + "."
     return msg
 
 
@@ -496,6 +525,7 @@ def _run_auto_update() -> None:
     try:
         with store.lock:
             summary = bdc.auto_update(CACHE_FILE, SEGGI_FILE)
+            _reapply_overrides(summary)
         _write_status({"state": "done", "message": _summary_message(summary), "summary": summary})
     except Exception as e:
         logger.exception("Aggiornamento automatico fallito")
