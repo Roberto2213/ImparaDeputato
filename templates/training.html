@@ -17,39 +17,6 @@
     <link rel="apple-touch-icon" href="/static/icons/icon-192x192.png">
     <style>
         /* Stili dedicati per GodMode nella sezione Cerca Deputato */
-        .godmode-active-banner {
-            background: linear-gradient(90deg, #10b981, #059669);
-            color: #fff;
-            padding: 10px 16px;
-            border-radius: 8px;
-            margin-bottom: 16px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            font-weight: 700;
-            font-size: 0.9rem;
-            box-shadow: 0 4px 12px rgba(16, 185, 129, 0.25);
-        }
-        .search-result-item {
-            position: relative;
-        }
-        .gm-badge-edit {
-            margin-left: auto;
-            background: #6366f1;
-            color: #fff;
-            font-size: 0.75rem;
-            font-weight: 700;
-            padding: 4px 10px;
-            border-radius: 999px;
-            white-space: nowrap;
-        }
-        #modal-godmode-editor {
-            margin-top: 18px;
-            padding-top: 16px;
-            border-top: 2px dashed rgba(99, 102, 241, 0.4);
-            text-align: left;
-            width: 100%;
-        }
         .gm-form-grid {
             display: grid;
             grid-template-columns: 1fr 1fr;
@@ -58,35 +25,6 @@
         }
         .gm-form-grid .full-width {
             grid-column: 1 / -1;
-        }
-        .gm-form-grid label {
-            display: block;
-            font-size: 0.78rem;
-            font-weight: 700;
-            margin-bottom: 4px;
-            opacity: 0.9;
-        }
-        .gm-form-grid input[type="text"],
-        .gm-form-grid input[type="url"],
-        .gm-form-grid select,
-        .gm-form-grid textarea {
-            width: 100%;
-            padding: 8px 10px;
-            border-radius: 6px;
-            border: 1px solid rgba(148, 163, 184, 0.4);
-            background: rgba(15, 23, 42, 0.08);
-            color: inherit;
-            font-family: inherit;
-            font-size: 0.88rem;
-            box-sizing: border-box;
-        }
-        [data-theme="dark"] .gm-form-grid input[type="text"],
-        [data-theme="dark"] .gm-form-grid input[type="url"],
-        [data-theme="dark"] .gm-form-grid select,
-        [data-theme="dark"] .gm-form-grid textarea {
-            background: rgba(15, 23, 42, 0.6);
-            border-color: #475569;
-            color: #f8fafc;
         }
     </style>
 </head>
@@ -121,6 +59,7 @@
     </header>
 
     <main class="container" id="main-content">
+        <h1 class="visually-hidden">ImparaDeputato: allenamento sui deputati della XIX Legislatura</h1>
 
         <div id="setup-screen">
             <h1>Nuovo allenamento</h1>
@@ -331,95 +270,98 @@
             </div>
         </div>
 
-        <!-- SEZIONE CERCA DEPUTATO (Con supporto diretto GodMode) -->
-        <div id="search-screen" class="hidden">
-            <div id="search-header">
-                <h2>Cerca Deputato</h2>
+        <!-- RICERCA DEPUTATO -->
+        <div id="search-screen" class="hidden" role="region" aria-labelledby="search-title">
+            <div class="screen-head">
                 <div>
-                    <button id="view-emiciclo-btn" class="btn-secondary" style="margin-right: 10px;">Visualizza Emiciclo</button>
-                    <button id="search-back-btn" class="btn-secondary">Indietro</button>
+                    <h2 class="section-title" id="search-title">Cerca un deputato</h2>
+                    <p class="screen-lead">Filtra per cognome, nome, gruppo o commissione e apri la scheda.</p>
+                </div>
+                <div class="screen-head-actions">
+                    <button id="view-emiciclo-btn" class="btn-secondary" type="button">Visualizza emiciclo</button>
+                    <button id="search-back-btn" class="btn-secondary" type="button">Indietro</button>
                 </div>
             </div>
 
-            <!-- Banner visibile quando si è in GOD MODE dentro Cerca Deputato -->
-            <div id="search-godmode-banner" class="godmode-active-banner hidden">
-                <span>⚡ GOD MODE ATTIVA: Clicca su qualsiasi deputato qui sotto per modificarne tutti gli attributi.</span>
-                <button type="button" id="search-gm-logout-btn" class="btn-secondary" style="background: rgba(0,0,0,0.25); color: #fff; border: 1px solid rgba(255,255,255,0.4); padding: 4px 10px; font-size: 0.8rem;">Esci da GodMode</button>
+            <div id="search-godmode-banner" class="notice notice-info admin-banner hidden">
+                <span>Accesso amministratore attivo: apri una scheda per modificarne i dati.</span>
+                <button type="button" id="search-gm-logout-btn" class="btn-link">Esci</button>
             </div>
 
-            <div id="search-filters">
+            <form id="search-filters" class="filter-panel" role="search" aria-label="Filtri di ricerca" onsubmit="return false">
                 <div class="form-group">
                     <label for="search-cognome-input">Cognome</label>
-                    <input type="text" id="search-cognome-input" placeholder="Es. Rossi">
+                    <input type="search" id="search-cognome-input" placeholder="Es. Rossi" autocomplete="off">
                 </div>
                 <div class="form-group">
                     <label for="search-nome-input">Nome</label>
-                    <input type="text" id="search-nome-input" placeholder="Es. Mario">
+                    <input type="search" id="search-nome-input" placeholder="Es. Mario" autocomplete="off">
                 </div>
                 <div class="form-group">
                     <label for="search-gruppo-select">Gruppo</label>
-                    <div class="custom-select">
-                        <select id="search-gruppo-select"></select>
-                    </div>
+                    <div class="custom-select"><select id="search-gruppo-select"></select></div>
                 </div>
                 <div class="form-group">
                     <label for="search-committee-select">Commissione</label>
-                    <div class="custom-select">
-                        <select id="search-committee-select"></select>
-                    </div>
+                    <div class="custom-select"><select id="search-committee-select"></select></div>
                 </div>
-                <div class="form-group" style="grid-column: 1 / -1; margin-top: 10px;">
+                <div class="form-group filter-wide">
                     <label class="checkbox-label">
                         <input type="checkbox" id="search-show-cessati" checked>
                         Includi deputati cessati
                     </label>
                 </div>
-            </div>
+            </form>
 
-            <div id="search-results-container"></div>
+            <p id="search-count" class="results-count" role="status" aria-live="polite"></p>
+            <ul id="search-results-container" class="deputy-list" aria-label="Risultati della ricerca"></ul>
         </div>
 
-        <div id="selection-screen" class="hidden">
-            <div id="selection-header">
-                <h2>Seleziona Deputati</h2>
-                <div id="selection-header-actions">
-                    <button id="selection-select-all-visible-btn" class="btn-secondary">Seleziona Visibili</button>
-                    <button id="selection-deselect-all-visible-btn" class="btn-secondary">Deseleziona Visibili</button>
-                    <span id="selection-counter">Selezionati: 0</span>
-                    <button id="selection-done-btn" class="btn-secondary">Conferma</button>
+        <!-- SELEZIONE MANUALE -->
+        <div id="selection-screen" class="hidden" role="region" aria-labelledby="selection-title">
+            <div class="screen-head">
+                <div>
+                    <h2 class="section-title" id="selection-title">Seleziona i deputati</h2>
+                    <p class="screen-lead">Spunta i deputati da allenare. La selezione resta valida finché non la cambi.</p>
                 </div>
             </div>
 
-            <div id="selection-filters">
+            <form id="selection-filters" class="filter-panel" role="search" aria-label="Filtri di selezione" onsubmit="return false">
                 <div class="form-group">
                     <label for="select-cognome-input">Cognome</label>
-                    <input type="text" id="select-cognome-input" placeholder="Es. Rossi">
+                    <input type="search" id="select-cognome-input" placeholder="Es. Rossi" autocomplete="off">
                 </div>
                 <div class="form-group">
                     <label for="select-nome-input">Nome</label>
-                    <input type="text" id="select-nome-input" placeholder="Es. Mario">
+                    <input type="search" id="select-nome-input" placeholder="Es. Mario" autocomplete="off">
                 </div>
                 <div class="form-group">
                     <label for="select-gruppo-select">Gruppo</label>
-                    <div class="custom-select">
-                        <select id="select-gruppo-select"></select>
-                    </div>
+                    <div class="custom-select"><select id="select-gruppo-select"></select></div>
                 </div>
                 <div class="form-group">
                     <label for="select-committee-select">Commissione</label>
-                    <div class="custom-select">
-                        <select id="select-committee-select"></select>
-                    </div>
+                    <div class="custom-select"><select id="select-committee-select"></select></div>
                 </div>
-                <div class="form-group" style="grid-column: 1 / -1; margin-top: 10px;">
+                <div class="form-group filter-wide">
                     <label class="checkbox-label">
                         <input type="checkbox" id="select-show-cessati" checked>
                         Includi deputati cessati
                     </label>
                 </div>
+            </form>
+
+            <div id="selection-header-actions" class="selection-bar">
+                <p id="selection-counter" class="selection-counter" role="status" aria-live="polite">Selezionati: 0</p>
+                <div class="selection-bar-actions">
+                    <button id="selection-select-all-visible-btn" class="btn-secondary" type="button">Seleziona visibili</button>
+                    <button id="selection-deselect-all-visible-btn" class="btn-secondary" type="button">Deseleziona visibili</button>
+                    <button id="selection-done-btn" class="btn-primary" type="button">Conferma</button>
+                </div>
             </div>
 
-            <div id="selection-results-container"></div>
+            <p id="selection-count" class="results-count" role="status" aria-live="polite"></p>
+            <ul id="selection-results-container" class="deputy-list" aria-label="Elenco dei deputati"></ul>
         </div>
 
         <!-- SEZIONE ADMIN: AGGIORNAMENTO DATABASE (Visibile solo in GodMode) -->
@@ -513,29 +455,34 @@
         </footer>
     </main>
 
-    <!-- MODALE DETTAGLIO DEPUTATO (Con Editor GodMode Integrato) -->
+    <!-- SCHEDA DEPUTATO (con editor amministratore) -->
     <div id="modal-overlay" class="hidden">
-        <div id="modal-content">
-            <button id="modal-close-btn">✕</button>
+        <div id="modal-content" role="dialog" aria-modal="true" aria-labelledby="modal-name" tabindex="-1">
+            <button id="modal-close-btn" type="button" aria-label="Chiudi la scheda">✕</button>
 
             <div id="modal-info-col">
-                <img id="modal-image" src="" alt="Foto deputato">
-                <h3 id="modal-name">Nome Deputato</h3>
-                <p id="modal-group">Gruppo Parlamentare</p>
-                <p id="modal-constituency" class="modal-detail-text"></p>
-                <p id="modal-gender" class="modal-detail-text"></p>
-                <p id="modal-seat" class="modal-detail-text"></p>
+                <div class="profile-head">
+                    <img id="modal-image" src="" alt="">
+                    <div class="profile-id">
+                        <h2 id="modal-name">Nome deputato</h2>
+                        <p id="modal-group">Gruppo parlamentare</p>
+                    </div>
+                </div>
+
+                <dl class="profile-facts">
+                    <div><dt>Circoscrizione</dt><dd id="modal-constituency"></dd></div>
+                    <div><dt>Genere</dt><dd id="modal-gender"></dd></div>
+                    <div><dt>Seggio</dt><dd id="modal-seat"></dd></div>
+                </dl>
 
                 <div id="modal-committees-container" class="hidden">
-                    <h4>Commissioni</h4>
+                    <h3>Commissioni</h3>
                     <div id="modal-committees"></div>
                 </div>
 
                 <!-- SEZIONE MODIFICA COMPLETA VISIBILE SOLO IN GOD MODE -->
                 <div id="modal-godmode-editor" class="hidden">
-                    <h4 style="margin: 0 0 8px 0; color: #10b981; display: flex; align-items: center; gap: 6px;">
-                        ⚡ Modifica Deputato (GodMode)
-                    </h4>
+                    <h3 class="gm-editor-title">Modifica dati del deputato</h3>
                     <form id="modal-gm-form" class="gm-form-grid">
                         <input type="hidden" id="modal-gm-key">
 
@@ -556,12 +503,12 @@
                             </select>
                         </div>
                         <div>
-                            <label for="modal-gm-seat">Seggio Emiciclo (1-661 o N/D)</label>
+                            <label for="modal-gm-seat">Seggio in emiciclo (1-661 o N/D)</label>
                             <input type="text" id="modal-gm-seat" placeholder="Es. 140 o N/D">
                         </div>
 
                         <div>
-                            <label for="modal-gm-simple-group">Gruppo (Filtro Quiz/Mappa)</label>
+                            <label for="modal-gm-simple-group">Gruppo (per quiz e mappa)</label>
                             <select id="modal-gm-simple-group">
                                 <option value="Fratelli d'Italia">Fratelli d'Italia</option>
                                 <option value="Partito Democratico">Partito Democratico</option>
@@ -575,7 +522,7 @@
                             </select>
                         </div>
                         <div>
-                            <label for="modal-gm-status">Stato Mandato</label>
+                            <label for="modal-gm-status">Stato del mandato</label>
                             <select id="modal-gm-status">
                                 <option value="in_carica">In carica</option>
                                 <option value="cessato">Cessato dal mandato</option>
@@ -583,7 +530,7 @@
                         </div>
 
                         <div class="full-width">
-                            <label for="modal-gm-group-full">Nome Gruppo Completo (Ufficiale)</label>
+                            <label for="modal-gm-group-full">Nome completo del gruppo</label>
                             <input type="text" id="modal-gm-group-full" placeholder="Es. FRATELLI D'ITALIA">
                         </div>
 
@@ -598,15 +545,13 @@
                         </div>
 
                         <div class="full-width">
-                            <label for="modal-gm-photo">URL Foto Deputato</label>
+                            <label for="modal-gm-photo">Indirizzo della foto</label>
                             <input type="url" id="modal-gm-photo" placeholder="https://documenti.camera.it/...">
                         </div>
 
                         <div class="full-width" style="margin-top: 6px;">
-                            <button type="submit" id="modal-gm-save-btn" class="btn-primary" style="width: 100%; background: #10b981;">
-                                💾 Salva Tutti i Dati
-                            </button>
-                            <div id="modal-gm-feedback" style="margin-top: 8px; font-size: 0.85rem; font-weight: 700; text-align: center;"></div>
+                            <button type="submit" id="modal-gm-save-btn" class="btn-primary btn-block">Salva le modifiche</button>
+                            <div id="modal-gm-feedback" class="gm-feedback" role="status" aria-live="polite"></div>
                         </div>
                     </form>
                 </div>
@@ -616,8 +561,8 @@
         </div>
     </div>
 
-    <div id="emiciclo-view-overlay" class="hidden">
-        <button id="emiciclo-view-close-btn">✕</button>
+    <div id="emiciclo-view-overlay" class="hidden" role="dialog" aria-modal="true" aria-label="Mappa dell'emiciclo">
+        <button id="emiciclo-view-close-btn" type="button" aria-label="Chiudi la mappa">✕</button>
         <div id="emiciclo-view-content">
             <iframe id="emiciclo-view-iframe" src="about:blank" title="Mappa Emiciclo Completo"></iframe>
             <div id="emiciclo-view-legend">
