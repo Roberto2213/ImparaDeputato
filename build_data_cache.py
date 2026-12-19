@@ -1044,7 +1044,12 @@ def update_from_dumps(
     official = parse_gruppi_dump(dumps["gruppi"]) if dumps.get("gruppi") else None
     gstats = fill_groups(deputies, previous, entries, official)
     unknown_groups = gstats["sconosciuti"]
-    groups_changed = sum(1 for d in deputies if old_g.get(d["id"]) and group_code(old_g[d["id"]]) != group_code(d["group"]))
+    changes = [
+        {"nome": d["name"], "da": parse_simple_group(old_g[d["id"]]), "a": d["simple_group"]}
+        for d in deputies
+        if old_g.get(d["id"]) and group_code(old_g[d["id"]]) != group_code(d["group"])
+    ]
+    groups_changed = len(changes)
     merge_committees(deputies, previous)
     summary = _finalize(deputies, entries, previous, cache_path, seggi_path)
     summary["gruppo_sconosciuto"] = unknown_groups
@@ -1056,6 +1061,7 @@ def update_from_dumps(
     summary["gruppi_da_emiciclo"] = gstats["da_emiciclo"]
     summary["gruppi_da_cache_vecchia"] = gstats["da_cache"]
     summary["cambi_gruppo"] = groups_changed
+    summary["elenco_cambi_gruppo"] = sorted(changes, key=lambda c: fold(c["nome"]))[:100]
     return summary
 
 

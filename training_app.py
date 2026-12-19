@@ -253,6 +253,20 @@ def get_groups():
     return jsonify(["Tutti"] + [g for g in bdc.SIMPLE_GROUPS if g in present])
 
 
+@app.route("/api/meta")
+def get_meta():
+    """Dati riassuntivi per l'area di amministrazione e la schermata iniziale."""
+    deputies, committees, updated_at = store.snapshot()
+    in_carica = [d for d in deputies if d.get("status") != "cessato"]
+    return jsonify({
+        "updated_at": updated_at,
+        "deputati_in_carica": len(in_carica),
+        "con_seggio": sum(1 for d in in_carica if str(d.get("seat") or bdc.ND) != bdc.ND),
+        "gruppi": len({d.get("group") for d in in_carica if d.get("group")}),
+        "commissioni": len(committees),
+    })
+
+
 @app.route("/api/committees")
 def get_committees():
     return jsonify(["Tutte"] + store.snapshot()[1])
@@ -285,7 +299,7 @@ def godmode_login():
         return jsonify({"success": True, "message": "GodMode attivata con successo."})
 
     _login_attempts[ip].append(time.monotonic())
-    return jsonify({"error": "Credenziali GodMode non valide."}), 403
+    return jsonify({"error": "Credenziali non valide."}), 403
 
 
 @app.route("/api/godmode/logout", methods=["POST"])
