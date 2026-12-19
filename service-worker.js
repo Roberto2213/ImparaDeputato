@@ -1,6 +1,6 @@
 // Incrementa la versione a ogni modifica di questo file: le vecchie cache dell'app vengono eliminate.
 // La cache delle foto NON dipende dalla versione, così le foto scaricate per l'offline restano.
-const APP_CACHE = 'impara-deputato-app-v4';
+const APP_CACHE = 'impara-deputato-app-v5';
 const PHOTO_CACHE = 'impara-deputato-photos';
 
 const APP_SHELL = [
@@ -51,7 +51,8 @@ async function networkFirst(request) {
   const key = cacheKey(request);
   try {
     const response = await fetch(request);
-    if (response.ok) cache.put(key, response.clone());
+    // 206 (risposte parziali, es. audio) non è memorizzabile: cache.put lancerebbe un errore.
+    if (response.status === 200) cache.put(key, response.clone()).catch(() => {});
     return response;
   } catch (err) {
     const cached = await cache.match(key) || await cache.match(request, { ignoreSearch: true });
@@ -69,7 +70,7 @@ async function staleWhileRevalidate(request, cacheName) {
   const cached = await cache.match(request, { ignoreSearch: true });
   const network = fetch(request)
     .then(response => {
-      if (response.ok || response.type === 'opaque') cache.put(request, response.clone());
+      if (response.status === 200 || response.type === 'opaque') cache.put(request, response.clone()).catch(() => {});
       return response;
     })
     .catch(() => cached);
@@ -89,7 +90,7 @@ async function cacheFirst(request, cacheName) {
     response = await fetch(request);
   }
   // Le foto della Camera arrivano come risposte "opache" (cross-origin senza CORS): vanno salvate comunque.
-  if (response.ok || response.type === 'opaque') cache.put(request.url, response.clone());
+  if (response.status === 200 || response.type === 'opaque') cache.put(request.url, response.clone()).catch(() => {});
   return response;
 }
 
