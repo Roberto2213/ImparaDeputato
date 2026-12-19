@@ -127,6 +127,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Modal Details + GodMode Editor elements
     const modalCloseBtn = document.getElementById('modal-close-btn');
+    const modalContent = document.getElementById('modal-content');
+    let modalOpener = null;
+    let emicicloOpener = null;
     const modalImage = document.getElementById('modal-image');
     const modalName = document.getElementById('modal-name');
     const modalGroup = document.getElementById('modal-group');
@@ -308,7 +311,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     if (gmCloseBtn) {
-        gmCloseBtn.addEventListener('click', () => gmOverlay.classList.add('hidden'));
+        gmCloseBtn.addEventListener('click', () => { gmOverlay.classList.add('hidden'); restoreFocus(gmTriggerBtn); });
     }
 
     window.addEventListener('keydown', (e) => {
@@ -402,8 +405,8 @@ document.addEventListener('DOMContentLoaded', () => {
             e.preventDefault();
             const saveBtn = document.getElementById('modal-gm-save-btn');
             saveBtn.disabled = true;
-            modalGmFeedback.style.color = 'inherit';
-            modalGmFeedback.textContent = 'Salvataggio modifiche in corso...';
+            modalGmFeedback.className = 'gm-feedback';
+            modalGmFeedback.textContent = 'Salvataggio in corso…';
 
             const payload = {
                 lookup_key: modalGmKey.value,
@@ -432,8 +435,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 const updatedDep = allDeputies.find(d => d.id === data.deputy.id);
                 if (updatedDep) showDeputyDetails(updatedDep);
-                modalGmFeedback.style.color = '#10b981';
-                modalGmFeedback.textContent = '✅ ' + data.message;
+                modalGmFeedback.className = 'gm-feedback is-ok';
+                modalGmFeedback.textContent = data.message;
 
                 // Se la mappa Emiciclo generale è aperta sotto, la aggiorna
                 if (!emicicloViewOverlay.classList.contains('hidden')) {
@@ -442,8 +445,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
             } catch (err) {
                 console.error(err);
-                modalGmFeedback.style.color = '#ef4444';
-                modalGmFeedback.textContent = '❌ ' + (err.status ? err.message : 'Errore di rete durante il salvataggio.');
+                modalGmFeedback.className = 'gm-feedback is-error';
+                modalGmFeedback.textContent = err.status ? err.message : 'Errore di rete durante il salvataggio.';
             } finally {
                 saveBtn.disabled = false;
             }
@@ -618,13 +621,13 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function deputyListItemHTML(deputy, extraLine = '', badge = '') {
-        const statusTag = deputy.status === 'cessato' ? ' <span class="status-tag">(Cessato)</span>' : '';
+        const statusTag = deputy.status === 'cessato' ? ' <span class="status-tag">Cessato</span>' : '';
         return `
-            <img src="${escapeHtml(deputy.photo_url)}" class="result-thumb" alt="${escapeHtml(deputy.name)}" loading="lazy">
-            <div class="result-info">
-                <div class="name">${escapeHtml(deputy.name)}${statusTag}</div>
-                <div class="group">${escapeHtml(deputy.group)}${extraLine}</div>
-            </div>
+            <img src="${escapeHtml(deputy.photo_url)}" class="result-thumb" alt="" loading="lazy" width="48" height="64">
+            <span class="result-info">
+                <span class="name">${escapeHtml(deputy.name)}${statusTag}</span>
+                <span class="group">${escapeHtml(deputy.group)}${extraLine}</span>
+            </span>
             ${badge}
         `;
     }
@@ -640,26 +643,34 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const filteredDeputies = filterDeputies({ cognomeFilter, nomeFilter, gruppoFilter, committeeFilter, showCessati });
 
+        setResultsCount('selection-count', filteredDeputies.length);
         if (filteredDeputies.length === 0) {
-            selectionResultsContainer.innerHTML = `<p id="no-results-text">Nessun deputato trovato.</p>`;
+            selectionResultsContainer.innerHTML = '<li class="no-results">Nessun deputato trovato. Prova a cambiare i filtri.</li>';
             return;
         }
 
+        const frag = document.createDocumentFragment();
         filteredDeputies.forEach(deputy => {
-            const item = document.createElement('div');
-            item.className = 'selection-result-item';
-            item.dataset.deputyId = deputy.id;
-            item.classList.toggle('selected', customDeputyIds.has(deputy.id));
-            item.innerHTML = deputyListItemHTML(deputy);
-            item.addEventListener('click', () => toggleDeputySelection(deputy, item));
-            selectionResultsContainer.appendChild(item);
+            const li = document.createElement('li');
+            const row = document.createElement('label');
+            row.className = 'deputy-row deputy-pick';
+            row.dataset.deputyId = deputy.id;
+            const box = document.createElement('input');
+            box.type = 'checkbox';
+            box.className = 'pick-box';
+            box.checked = customDeputyIds.has(deputy.id);
+            box.addEventListener('change', () => toggleDeputySelection(deputy, box.checked));
+            row.appendChild(box);
+            row.insertAdjacentHTML('beforeend', deputyListItemHTML(deputy));
+            li.appendChild(row);
+            frag.appendChild(li);
         });
+        selectionResultsContainer.appendChild(frag);
     }
 
-    function toggleDeputySelection(deputy, itemElement) {
-        if (customDeputyIds.has(deputy.id)) customDeputyIds.delete(deputy.id);
-        else customDeputyIds.add(deputy.id);
-        itemElement.classList.toggle('selected', customDeputyIds.has(deputy.id));
+    function toggleDeputySelection(deputy, checked) {
+        if (checked) customDeputyIds.add(deputy.id);
+        else customDeputyIds.delete(deputy.id);
         updateSelectionCounter();
     }
 
@@ -668,12 +679,18 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function setVisibleSelection(selected) {
-        selectionResultsContainer.querySelectorAll('.selection-result-item').forEach(item => {
-            const id = item.dataset.deputyId;
+        selectionResultsContainer.querySelectorAll('.deputy-pick').forEach(row => {
+            const id = row.dataset.deputyId;
             if (selected) customDeputyIds.add(id); else customDeputyIds.delete(id);
-            item.classList.toggle('selected', selected);
+            row.querySelector('.pick-box').checked = selected;
         });
         updateSelectionCounter();
+    }
+
+    /** Annuncia ai lettori di schermo quanti risultati restano dopo i filtri. */
+    function setResultsCount(id, n) {
+        const el = document.getElementById(id);
+        if (el) el.textContent = n === 1 ? '1 deputato trovato' : `${n} deputati trovati`;
     }
 
     const selectAllVisible = () => setVisibleSelection(true);
@@ -1110,43 +1127,51 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const filteredDeputies = filterDeputies({ cognomeFilter, nomeFilter, gruppoFilter, committeeFilter, showCessati });
 
+        setResultsCount('search-count', filteredDeputies.length);
         if (filteredDeputies.length === 0) {
-            searchResultsContainer.innerHTML = `<p id="no-results-text">Nessun deputato trovato.</p>`;
+            searchResultsContainer.innerHTML = '<li class="no-results">Nessun deputato trovato. Prova a cambiare i filtri.</li>';
             return;
         }
 
+        const frag = document.createDocumentFragment();
         filteredDeputies.forEach(deputy => {
-            const item = document.createElement('div');
-            item.className = 'search-result-item';
+            const li = document.createElement('li');
+            const row = document.createElement('button');
+            row.type = 'button';
+            row.className = 'deputy-row';
 
-            const godModeBadge = isGodMode ? `<span class="gm-badge-edit">✏️ Modifica</span>` : '';
-            const seatInfo = deputy.seat && deputy.seat !== 'N/D' ? ` • Seggio ${escapeHtml(deputy.seat)}` : '';
-            item.innerHTML = deputyListItemHTML(deputy, seatInfo, godModeBadge);
-            item.addEventListener('click', () => showDeputyDetails(deputy));
-            searchResultsContainer.appendChild(item);
+            const badge = isGodMode ? '<span class="gm-badge-edit">Modifica</span>' : '';
+            const seatInfo = deputy.seat && deputy.seat !== 'N/D' ? ` · Seggio ${escapeHtml(deputy.seat)}` : '';
+            row.innerHTML = deputyListItemHTML(deputy, seatInfo, badge);
+            row.setAttribute('aria-label', `${deputy.name}, ${deputy.group}${deputy.status === 'cessato' ? ', cessato' : ''}. Apri la scheda`);
+            row.addEventListener('click', () => showDeputyDetails(deputy));
+            li.appendChild(row);
+            frag.appendChild(li);
         });
+        searchResultsContainer.appendChild(frag);
     }
 
     function showDeputyDetails(deputy) {
         currentlyOpenDeputy = deputy;
         modalImage.src = deputy.photo_url;
+        modalImage.alt = `Foto di ${deputy.name}`;
 
-        const statusTag = deputy.status === 'cessato' ? ' <span class="status-tag">(Cessato)</span>' : '';
+        const statusTag = deputy.status === 'cessato' ? ' <span class="status-tag">Cessato</span>' : '';
         modalName.innerHTML = `${escapeHtml(deputy.name)}${statusTag}`;
         modalGroup.textContent = deputy.group;
-        modalConstituency.textContent = `Circoscrizione: ${deputy.constituency || 'N/D'}`;
+        modalConstituency.textContent = deputy.constituency || 'N/D';
 
         const genderText = deputy.gender === 'male' ? 'Uomo' : (deputy.gender === 'female' ? 'Donna' : 'N/D');
-        modalGender.textContent = `Genere: ${genderText}`;
+        modalGender.textContent = genderText;
 
         if (deputy.seat && deputy.seat !== 'N/D') {
-            modalSeat.textContent = `Seggio n. ${deputy.seat}`;
+            modalSeat.textContent = `n. ${deputy.seat}`;
             modalSeat.classList.remove('hidden');
             const theme = html.getAttribute('data-theme') || 'light';
             modalEmiciclo.src = `/emiciclo?mode=embed&highlight=${encodeURIComponent(deputy.seat)}&theme=${theme}&t=${Date.now()}`;
             modalEmiciclo.classList.remove('hidden');
         } else {
-            modalSeat.textContent = 'Seggio: N/D';
+            modalSeat.textContent = 'N/D';
             modalSeat.classList.remove('hidden');
             modalEmiciclo.src = 'about:blank';
             modalEmiciclo.classList.add('hidden');
@@ -1167,21 +1192,34 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         }
 
+        if (modalOverlay.classList.contains('hidden')) modalOpener = document.activeElement;
         modalOverlay.classList.remove('hidden');
+        modalOverlay.scrollTop = 0;
+        modalContent.scrollTop = 0;
+        modalCloseBtn.focus();
     }
 
     function hideModal() {
         modalOverlay.classList.add('hidden');
         modalEmiciclo.src = 'about:blank';
         currentlyOpenDeputy = null;
+        restoreFocus(modalOpener);
+        modalOpener = null;
+    }
+
+    /** Rimette il focus sull'elemento che aveva aperto la finestra, se esiste ancora. */
+    function restoreFocus(el) {
+        if (el && document.contains(el) && typeof el.focus === 'function') el.focus();
     }
 
     function showEmicicloMap() {
+        emicicloOpener = document.activeElement;
         const theme = html.getAttribute('data-theme') || 'light';
         emicicloViewIframe.src = `/emiciclo?mode=default&theme=${theme}&t=${Date.now()}`;
         const oldLegend = document.getElementById('emiciclo-view-legend');
         if (oldLegend) oldLegend.style.display = 'none';
         emicicloViewOverlay.classList.remove('hidden');
+        emicicloViewCloseBtn.focus();
     }
 
     function hideEmicicloMap() {
@@ -1190,6 +1228,8 @@ document.addEventListener('DOMContentLoaded', () => {
             emicicloViewOverlay.classList.add('hidden');
             emicicloViewOverlay.classList.remove('fade-out');
             emicicloViewIframe.src = 'about:blank';
+            restoreFocus(emicicloOpener);
+            emicicloOpener = null;
         }, 200);
     }
 
@@ -1492,6 +1532,25 @@ document.addEventListener('DOMContentLoaded', () => {
     searchGruppoSelect.addEventListener('change', renderSearchResults);
     searchCommitteeSelect.addEventListener('change', renderSearchResults);
     searchShowCessati.addEventListener('change', renderSearchResults);
+
+    // Finestre: Esc chiude quella in primo piano, Tab resta dentro la scheda
+    const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    document.addEventListener('keydown', (e) => {
+        const isOpen = (el) => el && !el.classList.contains('hidden');
+        if (e.key === 'Escape') {
+            if (isOpen(gmOverlay)) { gmOverlay.classList.add('hidden'); restoreFocus(gmTriggerBtn); }
+            else if (isOpen(modalOverlay)) hideModal();
+            else if (isOpen(emicicloViewOverlay)) hideEmicicloMap();
+            return;
+        }
+        if (e.key === 'Tab' && isOpen(modalOverlay) && !isOpen(gmOverlay)) {
+            const items = Array.from(modalContent.querySelectorAll(FOCUSABLE)).filter(el => el.offsetParent !== null);
+            if (!items.length) return;
+            const first = items[0], last = items[items.length - 1];
+            if (e.shiftKey && (document.activeElement === first || document.activeElement === modalContent)) { e.preventDefault(); last.focus(); }
+            else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+        }
+    });
 
     modalCloseBtn.addEventListener('click', hideModal);
     modalOverlay.addEventListener('click', (event) => {
