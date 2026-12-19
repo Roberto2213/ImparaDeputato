@@ -2,7 +2,8 @@
 Costruzione e manutenzione della cache dati di ImparaDeputato.
 
 Uso da riga di comando:
-    python build_data_cache.py                      # scarica tutto in automatico dai server della Camera
+    python build_data_cache.py                      # scarica i dataset della Camera (dati.camera.it/it/download) e aggiorna
+    python build_data_cache.py --dumps-dir cartella # usa dataset già scaricati (zip)
     python build_data_cache.py --open-data q.json --emiciclo pagina.html   # usa file locali
     python build_data_cache.py --sync-seggi         # riallinea solo static/seggi.json alla cache
 
@@ -20,6 +21,7 @@ import re
 import tempfile
 import time
 import unicodedata
+import zipfile
 from datetime import datetime, timezone
 from typing import Any, Iterable, Optional
 
@@ -31,6 +33,17 @@ logger = logging.getLogger(__name__)
 LEGISLATURA = 19
 SPARQL_ENDPOINT = "https://dati.camera.it/sparql"
 URL_EMICICLO = "https://www.camera.it/deputati/"
+DUMP_BASE_URL = "https://dati.camera.it/ocd/dump/"
+DATASET_DESCRIPTOR_URL = "https://dati.camera.it/dataset/{id}.xml"
+# Dataset "in triple" (N-Triples in uno zip) del portale dati.camera.it/it/download:
+#   chiave -> (id dataset sul portale, nome del file dump di default)
+DUMP_DATASETS = {
+    "deputati": (5220, f"deputato-{LEGISLATURA}"),         # anagrafica, sesso, uffici/commissioni
+    "mandati": (5221, f"mandatoCamera-{LEGISLATURA}"),     # fine mandato (deputati cessati)
+    "elezioni": (5222, f"elezione-{LEGISLATURA}"),         # collegio/circoscrizione
+    "organi": (None, f"organo-{LEGISLATURA}"),             # titoli delle commissioni
+    "gruppi": (5218, f"gruppoParlamentare-{LEGISLATURA}"), # gruppi parlamentari (informativo)
+}
 PHOTO_URL_TEMPLATE = (
     "https://documenti.camera.it/_dati/leg{leg}/schededeputatinuovosito/fotoDefinitivo/big/d{pid}.jpg"
 )
@@ -340,6 +353,215 @@ def apply_committees(deputies: list[dict], text: str) -> int:
 
 
 # --------------------------------------------------------------------------
+# PARSING DATASET "IN TRIPLE" (dump N-Triples di dati.camera.it/it/download)
+# --------------------------------------------------------------------------
+_NT_LINE_RE = re.compile(r'^<([^>]*)>\s+<([^>]*)>\s+(<[^>]*>|"(?:[^"\\]|\\.)*"(?:\^\^<[^>]*>|@[\w-]+)?|_:\S+)\s*\.\s*$')
+_NT_ESCAPE_RE = re.compile(r"\\(u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|.)")
+_NT_SIMPLE_ESCAPES = {"t": "\t", "n": "\n", "r": "\r", "b": "\b", "f": "\f", '"': '"', "'": "'", "\\": "\\"}
+
+
+def _nt_unescape(value: str) -> str:
+    def repl(m: re.Match) -> str:
+        e = m.group(1)
+        if e[0] in "uU" and len(e) > 1:
+            return chr(int(e[1:], 16))
+        return _NT_SIMPLE_ESCAPES.get(e, e)
+    return _NT_ESCAPE_RE.sub(repl, value) if "\\" in value else value
+
+
+def iter_triples(text: str) -> Iterable[tuple[str, str, str]]:
+    """Genera (soggetto, predicato, oggetto) da un file N-Triples; i nodi anonimi e le righe malformate sono ignorati."""
+    for raw in text.splitlines():
+        line = raw.strip().lstrip("\ufeff")
+        if not line or line.startswith("#"):
+            continue
+        m = _NT_LINE_RE.match(line)
+        if not m:
+            continue
+        subj, pred, obj = m.groups()
+        if obj.startswith("_:"):
+            continue
+        if obj.startswith("<"):
+            obj = obj[1:-1]
+        else:
+            end = obj.rfind('"')
+            obj = _nt_unescape(obj[1:end])
+        yield subj, pred, obj
+
+
+def _local(uri: str) -> str:
+    return re.split(r"[/#]", uri.rstrip("/"))[-1]
+
+
+def _index_triples(text: str) -> dict[str, dict[str, list[str]]]:
+    index: dict[str, dict[str, list[str]]] = {}
+    for s, p, o in iter_triples(text):
+        index.setdefault(s, {}).setdefault(_local(p), []).append(o)
+    return index
+
+
+def _first(props: dict[str, list[str]], key: str) -> str:
+    vals = props.get(key)
+    return (vals[0] if vals else "").strip()
+
+
+def dump_text_from_bytes(data: bytes) -> str:
+    """Contenuto testuale di un dump: accetta lo zip scaricato dalla Camera oppure un file .rdf/.nt già estratto."""
+    if data[:2] == b"PK":
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                names = [n for n in z.namelist() if not n.endswith("/")]
+                if not names:
+                    raise DataFormatError("Lo zip scaricato è vuoto.")
+                return "\n".join(z.read(n).decode("utf-8-sig", errors="replace") for n in names)
+        except zipfile.BadZipFile as e:
+            raise DataFormatError("File zip non valido.") from e
+    return data.decode("utf-8-sig", errors="replace")
+
+
+def parse_organi_dump(text: str) -> dict[str, str]:
+    """{id organo: titolo} per gli organi ancora attivi (senza data di fine)."""
+    organs: dict[str, str] = {}
+    for subj, props in _index_triples(text).items():
+        m = re.search(r"/o\d+_(\d+)$", subj)
+        if not m or props.get("endDate"):
+            continue
+        title = _first(props, "title") or _first(props, "label")
+        if title:
+            organs[m.group(1)] = title.strip()
+    return organs
+
+
+def parse_mandati_dump(text: str) -> tuple[set[str], set[str]]:
+    """(ID con mandato in corso, ID con mandato terminato)."""
+    active: set[str] = set()
+    ended: set[str] = set()
+    for subj, props in _index_triples(text).items():
+        m = re.search(r"/mc\d+_(\d+)_\d+$", subj)
+        if not m:
+            continue
+        (ended if props.get("endDate") else active).add(m.group(1))
+    return active, ended - active
+
+
+def parse_elezioni_dump(text: str) -> dict[str, str]:
+    """{id persona: collegio/circoscrizione} (per più elezioni vale l'ultima)."""
+    found: dict[str, str] = {}
+    index = _index_triples(text)
+    for subj in sorted(index):
+        m = re.search(r"/e\d+_(\d+)_\d+$", subj)
+        cov = _first(index[subj], "coverage")
+        if m and cov:
+            found[m.group(1)] = cov
+    return found
+
+
+def parse_deputati_dump(
+    text: str,
+    organs: Optional[dict[str, str]] = None,
+    active_ids: Optional[set[str]] = None,
+    ended_ids: Optional[set[str]] = None,
+    constituencies: Optional[dict[str, str]] = None,
+    legislatura: int = LEGISLATURA,
+) -> list[dict]:
+    """
+    Costruisce l'elenco dei deputati dal dataset 'Deputati della XIX Legislatura' (+ mandati, elezioni, organi).
+    Il gruppo parlamentare NON è nel dump (è in un nodo anonimo): resta vuoto e viene completato dopo.
+    """
+    organs = organs or {}
+    ended_ids = ended_ids or set()
+    constituencies = constituencies or {}
+    deputies: list[dict] = []
+    for subj, props in _index_triples(text).items():
+        m = re.search(r"/d(\d+)_(\d+)$", subj)
+        if not m or int(m.group(2)) != legislatura:
+            continue
+        pid = m.group(1)
+        cognome = nice_case(_first(props, "surname"))
+        nome = nice_case(_first(props, "firstName"))
+        if not cognome and not nome:
+            continue
+        if pid in ended_ids:
+            continue
+        if active_ids is not None and pid not in active_ids:
+            continue
+        committees: set[str] = set()
+        ended_committees: set[str] = set()
+        for uri in props.get("rif_ufficioParlamentare", []):
+            um = re.search(r"/up\d+_(\d+)_(\d+)_\d+_\d+_([0-9]+|null)$", uri)
+            if um and um.group(1) == pid and um.group(2) in organs:
+                (committees if um.group(3) == "null" else ended_committees).add(organs[um.group(2)])
+        ended_committees -= committees
+        gender = _first(props, "gender").lower()
+        deputies.append({
+            "id": pid,
+            "name": f"{cognome} {nome}".strip(),
+            "cognome": cognome,
+            "nome": nome,
+            "photo_url": PHOTO_URL_TEMPLATE.format(leg=legislatura, pid=pid),
+            "group": "",
+            "simple_group": "Gruppo Misto",
+            "status": "in_carica",
+            "gender": "female" if gender.startswith("f") else "male",
+            "constituency": constituencies.get(pid, "") or ND,
+            "committees": sort_committees(committees),
+            "seat": ND,
+            "_committees_ended": sorted(ended_committees),
+        })
+    if not deputies:
+        raise DataFormatError("Nessun deputato trovato nel dataset scaricato (file sbagliato?).")
+    return deputies
+
+
+def merge_committees(deputies: list[dict], previous: Optional[dict]) -> None:
+    """
+    Il dataset contiene solo una parte delle appartenenze (le altre sono in nodi anonimi non esportati).
+    Quindi: commissioni = (già in cache + attuali del dataset) - quelle che il dataset indica come concluse.
+    """
+    old = {str(d.get("id")): d.get("committees", []) for d in (previous or {}).get("deputies", [])}
+    for d in deputies:
+        ended = set(d.pop("_committees_ended", []))
+        merged = (set(old.get(d["id"], [])) | set(d["committees"])) - ended
+        d["committees"] = sort_committees(merged)
+
+
+def fill_groups(deputies: list[dict], previous: Optional[dict], entries: Optional[list[dict]]) -> int:
+    """
+    Il gruppo parlamentare non è nei dataset in triple: lo si ricava (1) dal gruppo già noto in cache,
+    (2) dal gruppo mostrato sul seggio dell'emiciclo, tradotto con i nomi dei gruppi già in cache.
+    Restituisce quanti deputati restano senza gruppo noto (assegnati a MISTO).
+    """
+    prev_deps = (previous or {}).get("deputies", [])
+    prev_by_id = {str(d.get("id")): d for d in prev_deps if d.get("id")}
+    code_to_group: dict[str, tuple[str, str]] = {}
+    for d in prev_deps:
+        if d.get("group"):
+            code_to_group.setdefault(group_code(d["group"], d.get("simple_group")).upper(), (d["group"], d.get("simple_group") or parse_simple_group(d["group"])))
+    seat_code = {e["person_id"]: e["code"] for e in (entries or []) if e.get("person_id") and e.get("code")}
+    name_code = {fold(e["name"]): e["code"] for e in (entries or []) if e.get("name") and e.get("code")}
+
+    unknown = 0
+    for d in deputies:
+        if d.get("group"):
+            continue
+        old = prev_by_id.get(d["id"])
+        code = seat_code.get(d["id"]) or name_code.get(fold(d["name"]), "")
+        if code and code.upper() in code_to_group:
+            d["group"], d["simple_group"] = code_to_group[code.upper()]
+        elif old and old.get("group"):
+            d["group"] = old["group"]
+            d["simple_group"] = old.get("simple_group") or parse_simple_group(old["group"])
+        elif code:
+            d["group"] = code
+            d["simple_group"] = parse_simple_group(code)
+        else:
+            d["group"] = "MISTO"
+            d["simple_group"] = "Gruppo Misto"
+            unknown += 1
+    return unknown
+
+
+# --------------------------------------------------------------------------
 # PARSING EMICICLO (pagina HTML/SVG della Camera, oppure seggi.json)
 # --------------------------------------------------------------------------
 SEAT_TITLE_RE = re.compile(r"^\s*(\d{1,3})\s*-\s*(.+?)\s+([A-Za-z][A-Za-z0-9\-\+\(\)]*)\s*$")
@@ -609,25 +831,14 @@ def sync_seggi(deputies: list[dict], seggi_path: str = DEFAULT_SEGGI_FILE) -> in
     return occupied
 
 
-def update_from_texts(
-    open_data_text: str,
-    emiciclo_text: Optional[str],
-    cache_path: str = DEFAULT_CACHE_FILE,
-    seggi_path: str = DEFAULT_SEGGI_FILE,
-    committees_text: Optional[str] = None,
+def _finalize(
+    deputies: list[dict],
+    entries: Optional[list[dict]],
+    previous: Optional[dict],
+    cache_path: str,
+    seggi_path: str,
 ) -> dict:
-    """Pipeline completa: parsing -> merge con cache precedente -> scrittura cache -> sync mappa."""
-    deputies = parse_open_data(open_data_text)
-    if committees_text:
-        apply_committees(deputies, committees_text)
-    entries = parse_emiciclo(emiciclo_text) if emiciclo_text else None
-    try:
-        previous = load_cache(cache_path)
-    except (OSError, ValueError) as e:
-        logger.warning("Cache precedente illeggibile (%s): ripartenza da zero.", e)
-        previous = None
-
-    # Nessuna commissione nei nuovi dati (query 2 assente o fallita): si mantengono quelle già note.
+    """Parte comune: mantiene le commissioni note se mancano, unisce i seggi, scrive cache e mappa."""
     committees_kept = False
     if not any(d["committees"] for d in deputies) and previous:
         old = {str(d.get("id")): d.get("committees", []) for d in previous.get("deputies", [])}
@@ -651,6 +862,62 @@ def update_from_texts(
         "seggi_aggiornati": entries is not None,
         "commissioni_mantenute": committees_kept,
     }
+
+
+def _load_previous(cache_path: str) -> Optional[dict]:
+    try:
+        return load_cache(cache_path)
+    except (OSError, ValueError) as e:
+        logger.warning("Cache precedente illeggibile (%s): ripartenza da zero.", e)
+        return None
+
+
+def update_from_texts(
+    open_data_text: str,
+    emiciclo_text: Optional[str],
+    cache_path: str = DEFAULT_CACHE_FILE,
+    seggi_path: str = DEFAULT_SEGGI_FILE,
+    committees_text: Optional[str] = None,
+) -> dict:
+    """Pipeline da risultati SPARQL: parsing -> merge con cache precedente -> scrittura cache -> sync mappa."""
+    deputies = parse_open_data(open_data_text)
+    if committees_text:
+        apply_committees(deputies, committees_text)
+    entries = parse_emiciclo(emiciclo_text) if emiciclo_text else None
+    return _finalize(deputies, entries, _load_previous(cache_path), cache_path, seggi_path)
+
+
+def update_from_dumps(
+    dumps: dict[str, str],
+    emiciclo_text: Optional[str],
+    cache_path: str = DEFAULT_CACHE_FILE,
+    seggi_path: str = DEFAULT_SEGGI_FILE,
+) -> dict:
+    """
+    Pipeline dai dataset in triple della Camera. `dumps` usa le chiavi di DUMP_DATASETS;
+    sono obbligatori solo 'deputati' (anagrafica); mandati, elezioni e organi migliorano il risultato.
+    """
+    if not dumps.get("deputati"):
+        raise DataFormatError("Manca il dataset dei deputati.")
+    organs = parse_organi_dump(dumps["organi"]) if dumps.get("organi") else {}
+    active, ended = parse_mandati_dump(dumps["mandati"]) if dumps.get("mandati") else (None, set())
+    constituencies = parse_elezioni_dump(dumps["elezioni"]) if dumps.get("elezioni") else {}
+    deputies = parse_deputati_dump(dumps["deputati"], organs, active, ended, constituencies)
+
+    entries = parse_emiciclo(emiciclo_text) if emiciclo_text else None
+    previous = _load_previous(cache_path)
+    # collegio: se il dataset elezioni manca si tiene quello già in cache
+    if not constituencies and previous:
+        old = {str(d.get("id")): d.get("constituency") for d in previous.get("deputies", [])}
+        for d in deputies:
+            if old.get(d["id"]):
+                d["constituency"] = old[d["id"]]
+    unknown_groups = fill_groups(deputies, previous, entries)
+    merge_committees(deputies, previous)
+    summary = _finalize(deputies, entries, previous, cache_path, seggi_path)
+    summary["gruppo_sconosciuto"] = unknown_groups
+    summary["fonte"] = "dataset in triple"
+    return summary
 
 
 # --------------------------------------------------------------------------
@@ -716,14 +983,77 @@ def fetch_emiciclo_live() -> Optional[str]:
         return None
 
 
-def auto_update(cache_path: str = DEFAULT_CACHE_FILE, seggi_path: str = DEFAULT_SEGGI_FILE) -> dict:
-    """Scarica anagrafica e seggi dai server della Camera e rigenera la cache."""
-    open_data = fetch_open_data_live()
-    committees: Optional[str] = None
+def _get_bytes_with_retry(session, url: str, delays: tuple = RETRY_DELAYS) -> bytes:
+    """Scarica un file binario. Il WAF della Camera risponde a volte 403 in modo intermittente: anche quello si riprova."""
+    last_error: Optional[Exception] = None
+    attempts = len(delays) + 1
+    for attempt in range(1, attempts + 1):
+        try:
+            resp = session.get(url, timeout=HTTP_TIMEOUT)
+            if resp.status_code in RETRY_STATUS or resp.status_code == 403:
+                raise ConnectionError(f"HTTP {resp.status_code}")
+            resp.raise_for_status()
+            return resp.content
+        except Exception as e:
+            last_error = e
+            status = getattr(getattr(e, "response", None), "status_code", None)
+            if status is not None and status not in RETRY_STATUS and status != 403:
+                break
+        logger.warning("Tentativo %d/%d fallito per %s: %s", attempt, attempts, url, last_error)
+        if attempt < attempts:
+            time.sleep(min(delays[attempt - 1], 10) if attempt <= len(delays) else 0)
+    raise RuntimeError(f"Impossibile scaricare {url}: {last_error}")
+
+
+def _dump_url_from_descriptor(session, dataset_id: Optional[int]) -> Optional[str]:
+    """Legge il descrittore DCAT (dataset/<id>.xml) e ne estrae downloadURL."""
+    if not dataset_id:
+        return None
     try:
-        committees = fetch_sparql(SPARQL_QUERY_COMMITTEES)
-    except RuntimeError as e:
-        logger.warning("Commissioni non scaricate (%s): mantengo quelle attuali.", e)
+        xml = _get_with_retry(session, DATASET_DESCRIPTOR_URL.format(id=dataset_id), delays=(3, 6))
+    except RuntimeError:
+        return None
+    m = re.search(r"downloadURL[^>]*?rdf:resource=\"([^\"]+)\"", xml)
+    return m.group(1).replace("http://", "https://", 1) if m else None
+
+
+def fetch_dump(key: str, session=None) -> str:
+    """Scarica e decomprime uno dei dataset in triple (chiavi di DUMP_DATASETS)."""
+    dataset_id, default_name = DUMP_DATASETS[key]
+    session = session or _http_session()
+    default_url = f"{DUMP_BASE_URL}{default_name}.rdf.zip"
+    try:
+        data = _get_bytes_with_retry(session, default_url)
+    except RuntimeError as first_error:
+        url = _dump_url_from_descriptor(session, dataset_id)
+        if not url or url == default_url:
+            raise first_error
+        data = _get_bytes_with_retry(session, url)
+    return dump_text_from_bytes(data)
+
+
+def fetch_dumps(keys: Iterable[str] = ("deputati", "mandati", "elezioni", "organi")) -> tuple[dict[str, str], list[str]]:
+    """Scarica i dataset richiesti. Restituisce (testi scaricati, avvisi per quelli falliti)."""
+    session = _http_session()
+    texts: dict[str, str] = {}
+    warnings: list[str] = []
+    for key in keys:
+        try:
+            texts[key] = fetch_dump(key, session)
+        except (RuntimeError, DataFormatError) as e:
+            if key == "deputati":
+                raise
+            logger.warning("%s", e)
+            warnings.append(f"dataset '{key}' non scaricato")
+    return texts, warnings
+
+
+def auto_update(cache_path: str = DEFAULT_CACHE_FILE, seggi_path: str = DEFAULT_SEGGI_FILE) -> dict:
+    """
+    Aggiorna cache e mappa dai server della Camera.
+    1) dataset in triple (download di file, metodo principale);
+    2) se i dataset non sono raggiungibili, query SPARQL come ripiego.
+    """
     emiciclo = fetch_emiciclo_live()
     if emiciclo:
         try:
@@ -731,12 +1061,29 @@ def auto_update(cache_path: str = DEFAULT_CACHE_FILE, seggi_path: str = DEFAULT_
         except DataFormatError as e:
             logger.warning("Pagina emiciclo scaricata ma illeggibile (%s): mantengo i seggi attuali.", e)
             emiciclo = None
-    summary = update_from_texts(open_data, emiciclo, cache_path, seggi_path, committees_text=committees)
-    warnings = []
+
+    warnings: list[str] = []
+    try:
+        dumps, dump_warnings = fetch_dumps()
+        warnings.extend(dump_warnings)
+        summary = update_from_dumps(dumps, emiciclo, cache_path, seggi_path)
+    except (RuntimeError, DataFormatError) as e:
+        logger.warning("Dataset in triple non utilizzabili (%s): provo con SPARQL.", e)
+        warnings.append("dataset in triple non disponibili: usato SPARQL")
+        open_data = fetch_open_data_live()
+        committees: Optional[str] = None
+        try:
+            committees = fetch_sparql(SPARQL_QUERY_COMMITTEES)
+        except RuntimeError as e2:
+            logger.warning("Commissioni non scaricate (%s): mantengo quelle attuali.", e2)
+            warnings.append("Commissioni non scaricate: mantenute quelle precedenti.")
+        summary = update_from_texts(open_data, emiciclo, cache_path, seggi_path, committees_text=committees)
+        summary["fonte"] = "SPARQL"
+
     if not summary["seggi_aggiornati"]:
         warnings.append("Seggi non scaricabili in automatico: mantenuti quelli precedenti. Carica la pagina emiciclo manualmente.")
-    if committees is None:
-        warnings.append("Commissioni non scaricate: mantenute quelle precedenti.")
+    if summary.get("gruppo_sconosciuto"):
+        warnings.append(f"{summary['gruppo_sconosciuto']} deputati nuovi senza gruppo noto (assegnati a MISTO).")
     if warnings:
         summary["avviso"] = " ".join(warnings)
     return summary
@@ -750,6 +1097,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--open-data", help="File JSON/CSV della query SPARQL (se assente: download automatico)")
     parser.add_argument("--committees", help="File JSON/CSV della query commissioni (facoltativo)")
     parser.add_argument("--emiciclo", help="Pagina HTML/SVG dell'emiciclo o seggi.json (se assente: download automatico)")
+    parser.add_argument("--dumps-dir", help="Cartella con i dataset già scaricati (deputato-19.rdf.zip, mandatoCamera-19..., elezione-19..., organo-19...)")
     parser.add_argument("--sync-seggi", action="store_true", help="Riallinea solo static/seggi.json alla cache")
     parser.add_argument("--cache", default=DEFAULT_CACHE_FILE)
     parser.add_argument("--seggi", default=DEFAULT_SEGGI_FILE)
@@ -761,7 +1109,18 @@ def main(argv: Optional[list[str]] = None) -> int:
             n = sync_seggi(load_cache(args.cache).get("deputies", []), args.seggi)
             print(f"seggi.json sincronizzato: {n} seggi occupati.")
             return 0
-        if args.open_data:
+        if args.dumps_dir:
+            texts = {}
+            for key, (_id, name) in DUMP_DATASETS.items():
+                for ext in (".rdf.zip", ".rdf", ".nt"):
+                    fp = os.path.join(args.dumps_dir, name + ext)
+                    if os.path.exists(fp):
+                        with open(fp, "rb") as fh:
+                            texts[key] = dump_text_from_bytes(fh.read())
+                        break
+            emiciclo = read_text_file(args.emiciclo) if args.emiciclo else fetch_emiciclo_live()
+            summary = update_from_dumps(texts, emiciclo, args.cache, args.seggi)
+        elif args.open_data:
             emiciclo = read_text_file(args.emiciclo) if args.emiciclo else fetch_emiciclo_live()
             committees = read_text_file(args.committees) if args.committees else None
             summary = update_from_texts(read_text_file(args.open_data), emiciclo, args.cache, args.seggi, committees)

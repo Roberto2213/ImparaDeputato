@@ -22,7 +22,7 @@
 Ecco una panoramica dei file principali presenti nella repository:
 
   * `training_app.py`: L'applicazione principale Flask che gestisce il server web e le rotte.
-  * `build_data_cache.py`: download/parsing dei dati della Camera (SPARQL JSON/CSV, pagina emiciclo HTML/SVG/JSON), abbinamento deputato-seggio e generazione di `data_cache.json` e `static/seggi.json`.
+  * `build_data_cache.py`: aggiornamento automatico scaricando i dataset in triple di dati.camera.it/it/download (Deputati 5220, Mandati 5221, Elezioni 5222, organi; SPARQL come ripiego) più la pagina emiciclo per seggi e gruppi; parsing (SPARQL JSON/CSV, emiciclo HTML/SVG/JSON), abbinamento deputato-seggio e generazione di `data_cache.json` e `static/seggi.json`.
   * `templates/`: Contiene i file HTML per l'interfaccia utente (es. `training.html`, `emiciclo_moderno.html`).
   * `static/`:
       * `audio/`: Effetti sonori (buzzer, correct, incorrect).
