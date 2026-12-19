@@ -66,9 +66,10 @@ Per eseguire il progetto in locale, assicurati di avere Python installato.
 
     Senza queste variabili l'app funziona, ma la GodMode resta disattivata.
 
-    **Modifiche manuali.** Le correzioni fatte dall'amministratore sono salvate a parte in `admin_overrides.json`
-    e riapplicate dopo ogni aggiornamento dei dati; se la Camera cambia lo stesso campo, la correzione è considerata superata e scartata.
-    Su Render il disco è effimero: per non perderle a ogni deploy monta un disco persistente e imposta `DATA_DIR` (o `OVERRIDES_FILE`) sul suo percorso.
+    **Modifiche manuali.** Le correzioni dell'amministratore stanno in `admin_overrides.json`, file versionato nel repository:
+    vengono lette all'avvio e riapplicate dopo ogni aggiornamento dei dati. Se la Camera cambia lo stesso campo, la correzione è considerata superata e scartata.
+    Le modifiche fatte online durano fino al prossimo deploy: dall'area di amministrazione scarica il file e committalo per renderle permanenti
+    (oppure monta un disco persistente e imposta `DATA_DIR`).
 
 5.  **Aggiorna i dati (se necessario):**
 

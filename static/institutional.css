@@ -525,3 +525,4 @@ main:has(#setup-screen.hidden) .tools-bar, main:has(#setup-screen.hidden) #progr
 
 /* contrasto dei pulsanti secondari al passaggio del mouse (tema scuro) */
 .btn-secondary:hover, .btn-secondary-full:hover, #btn-download-offline:hover { color: var(--md-sys-color-on-primary-container); }
+a.btn-secondary { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }

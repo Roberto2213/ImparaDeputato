@@ -534,6 +534,17 @@ def _run_auto_update() -> None:
         _auto_update_lock.release()
 
 
+@app.route("/api/godmode/overrides")
+@godmode_required
+def godmode_download_overrides():
+    """Scarica le modifiche manuali, da committare nel repository per renderle permanenti."""
+    body = json.dumps(ovr.load(OVERRIDES_FILE), ensure_ascii=False, indent=1, sort_keys=True) + "\n"
+    resp = app.response_class(body, mimetype="application/json")
+    resp.headers["Content-Disposition"] = 'attachment; filename="admin_overrides.json"'
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
 @app.route("/api/godmode/auto_update", methods=["GET", "POST"])
 @godmode_required
 def godmode_auto_update():
