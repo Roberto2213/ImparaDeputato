@@ -33,6 +33,7 @@ logger = logging.getLogger(__name__)
 LEGISLATURA = 19
 SPARQL_ENDPOINT = "https://dati.camera.it/sparql"
 URL_EMICICLO = "https://www.camera.it/deputati/"
+URL_ELENCO_DEPUTATI = "https://www.camera.it/deputati/ws/elenco_deputati?_format=json&leg=%d" % LEGISLATURA
 DUMP_BASE_URL = "https://dati.camera.it/ocd/dump/"
 DATASET_DESCRIPTOR_URL = "https://dati.camera.it/dataset/{id}.xml"
 # Dataset "in triple" (N-Triples in uno zip) del portale dati.camera.it/it/download:
@@ -576,6 +577,72 @@ def apply_groups(deputies: list[dict], text: str) -> int:
     return changed
 
 
+def _name_keys(cognome: str, nome: str) -> tuple[str, frozenset]:
+    full = fold(f"{cognome} {nome}")
+    return " ".join(name_tokens(full)), frozenset(name_tokens(full))
+
+
+def apply_groups_elenco(deputies: list[dict], text: str) -> dict:
+    """
+    Assegna il gruppo corrente dal servizio 'elenco deputati' di camera.it (JSON: cognome, nome, gruppo, data_cessazione).
+    Il servizio non ha l'ID persona: l'abbinamento è per nome (esatto, poi per insieme di parole).
+    Restituisce {'abbinati', 'non_abbinati', 'cambiati'}.
+    """
+    try:
+        data = json.loads(text.lstrip("\ufeff \t\r\n"))
+    except json.JSONDecodeError as e:
+        raise DataFormatError(f"Elenco deputati non valido: {e.msg}.") from e
+    if isinstance(data, dict):
+        data = data.get("deputati") or data.get("results") or []
+    if not isinstance(data, list):
+        raise DataFormatError("Elenco deputati in formato inatteso.")
+
+    exact: dict[str, str] = {}
+    by_set: dict[frozenset, list[str]] = {}
+    rows: list[tuple[frozenset, frozenset, str]] = []      # (parole cognome, parole nome+cognome, gruppo)
+    for r in data:
+        if not isinstance(r, dict) or r.get("data_cessazione") or not r.get("gruppo"):
+            continue
+        key, tokens = _name_keys(r.get("cognome", ""), r.get("nome", ""))
+        exact[key] = r["gruppo"].strip()
+        by_set.setdefault(tokens, []).append(r["gruppo"].strip())
+        rows.append((frozenset(name_tokens(fold(r.get("cognome", "")))), tokens, r["gruppo"].strip()))
+
+    def surname_hits(c_tokens: frozenset) -> list[str]:
+        return [g for ct, _t, g in rows if c_tokens and (ct == c_tokens or c_tokens <= ct)]
+
+    # quanti deputati condividono lo stesso cognome: il solo cognome basta solo se è univoco da entrambe le parti
+    surname_count: dict[frozenset, int] = {}
+    for d in deputies:
+        ct = frozenset(name_tokens(fold(d.get("cognome", ""))))
+        surname_count[ct] = surname_count.get(ct, 0) + 1
+
+    stats = {"abbinati": 0, "non_abbinati": 0, "cambiati": 0}
+    for d in deputies:
+        key, tokens = _name_keys(d.get("cognome", ""), d.get("nome", ""))
+        raw = exact.get(key)
+        if raw is None:
+            cands = set(by_set.get(tokens, []))
+            raw = next(iter(cands)) if len(cands) == 1 else None
+        if raw is None:
+            # nomi d'uso diversi ('Schlein Elena Ethel' vs 'SCHLEIN ELLY', 'Amich Vincenzo' vs 'AMICH ENZO'):
+            # stesso cognome, purché unico tra i deputati e nell'elenco
+            c_tokens = frozenset(name_tokens(fold(d.get("cognome", ""))))
+            hits = surname_hits(c_tokens)
+            if len(hits) == 1 and surname_count.get(c_tokens, 0) == 1:
+                raw = hits[0]
+        if raw is None:
+            stats["non_abbinati"] += 1
+            continue
+        group = clean_group_name(raw)
+        if d.get("group") and group_code(d["group"]) != group_code(group):
+            stats["cambiati"] += 1
+        d["group"] = group
+        d["simple_group"] = parse_simple_group(group)
+        stats["abbinati"] += 1
+    return stats
+
+
 def fill_groups(deputies: list[dict], previous: Optional[dict], entries: Optional[list[dict]], official: Optional[dict] = None) -> dict:
     """
     I dataset in triple non contengono il gruppo dei deputati. Ordine di priorità per chi non l'ha già:
@@ -949,6 +1016,7 @@ def update_from_dumps(
     cache_path: str = DEFAULT_CACHE_FILE,
     seggi_path: str = DEFAULT_SEGGI_FILE,
     groups_text: Optional[str] = None,
+    elenco_text: Optional[str] = None,
 ) -> dict:
     """
     Pipeline dai dataset in triple della Camera. `dumps` usa le chiavi di DUMP_DATASETS;
@@ -970,17 +1038,21 @@ def update_from_dumps(
             if old.get(d["id"]):
                 d["constituency"] = old[d["id"]]
     groups_changed = apply_groups(deputies, groups_text) if groups_text else 0
+    elenco_stats = apply_groups_elenco(deputies, elenco_text) if elenco_text else None
     old_g = {str(d.get("id")): d.get("group") for d in (previous or {}).get("deputies", [])}
     already = {d["id"] for d in deputies if d.get("group")}
     official = parse_gruppi_dump(dumps["gruppi"]) if dumps.get("gruppi") else None
     gstats = fill_groups(deputies, previous, entries, official)
     unknown_groups = gstats["sconosciuti"]
-    groups_changed = sum(1 for d in deputies if d["id"] in already and old_g.get(d["id"]) and old_g[d["id"]] != d["group"]) + gstats["cambiati"]
+    groups_changed = sum(1 for d in deputies if old_g.get(d["id"]) and group_code(old_g[d["id"]]) != group_code(d["group"]))
     merge_committees(deputies, previous)
     summary = _finalize(deputies, entries, previous, cache_path, seggi_path)
     summary["gruppo_sconosciuto"] = unknown_groups
     summary["fonte"] = "dataset in triple"
-    summary["gruppi_aggiornati"] = bool(groups_text) or gstats["da_emiciclo"] > 0
+    summary["gruppi_aggiornati"] = bool(groups_text or elenco_text) or gstats["da_emiciclo"] > 0
+    if elenco_stats is not None:
+        summary["gruppi_da_elenco_camera"] = elenco_stats["abbinati"]
+        summary["gruppi_non_abbinati_elenco"] = elenco_stats["non_abbinati"]
     summary["gruppi_da_emiciclo"] = gstats["da_emiciclo"]
     summary["gruppi_da_cache_vecchia"] = gstats["da_cache"]
     summary["cambi_gruppo"] = groups_changed
@@ -1133,13 +1205,19 @@ def auto_update(cache_path: str = DEFAULT_CACHE_FILE, seggi_path: str = DEFAULT_
     try:
         dumps, dump_warnings = fetch_dumps()
         warnings.extend(dump_warnings)
+        elenco: Optional[str] = None
         groups: Optional[str] = None
         try:
-            groups = fetch_sparql(SPARQL_QUERY_GROUPS, delays=(5, 15))
-        except RuntimeError as e:
-            logger.warning("Gruppi non scaricati (%s): mantengo quelli in cache.", e)
-            logger.info("SPARQL gruppi non disponibile: uso il gruppo indicato sui seggi dell'emiciclo.")
-        summary = update_from_dumps(dumps, emiciclo, cache_path, seggi_path, groups_text=groups)
+            elenco = _get_with_retry(_http_session(), URL_ELENCO_DEPUTATI, delays=(5, 15))
+            json.loads(elenco.lstrip("\ufeff \t\r\n"))
+        except (RuntimeError, ValueError) as e:
+            logger.warning("Elenco deputati (gruppi) non scaricato: %s", e)
+            elenco = None
+            try:
+                groups = fetch_sparql(SPARQL_QUERY_GROUPS, delays=(5, 15))
+            except RuntimeError as e2:
+                logger.warning("Gruppi non scaricati (%s): uso l'emiciclo o la cache.", e2)
+        summary = update_from_dumps(dumps, emiciclo, cache_path, seggi_path, groups_text=groups, elenco_text=elenco)
     except (RuntimeError, DataFormatError) as e:
         logger.warning("Dataset in triple non utilizzabili (%s): provo con SPARQL.", e)
         warnings.append("dataset in triple non disponibili: usato SPARQL")
