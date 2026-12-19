@@ -3,13 +3,13 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Modalità Allenamento</title>
+    <title>ImparaDeputato – Allenamento sui deputati della XIX Legislatura</title>
     <link rel="manifest" href="/static/manifest.json">
-    <meta name="theme-color" content="#003366">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">
+    <meta name="theme-color" content="#0066CC">
+    <link rel="preload" href="/static/vendor/bootstrap-italia/fonts/Titillium_Web/titillium-web-v10-latin-ext_latin-regular.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/static/vendor/bootstrap-italia/css/bootstrap-italia.min.css">
     <link rel="stylesheet" href="/static/training_styles.css">
+    <link rel="stylesheet" href="/static/institutional.css">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -91,8 +91,36 @@
     </style>
 </head>
 <body>
-    <div class="container">
-        <button class="theme-toggle" id="theme-toggle" aria-label="Toggle theme">🌙</button>
+    <a class="skip-link" href="#main-content">Vai al contenuto principale</a>
+
+    <header class="site-header" role="banner">
+        <div class="it-header-slim-wrapper">
+            <div class="header-container">
+                <div class="header-slim-wrapper-content">
+                    <p class="slim-note">Progetto didattico indipendente, non affiliato alla Camera dei deputati</p>
+                    <a href="https://dati.camera.it/" target="_blank" rel="noopener noreferrer">Dati aperti: dati.camera.it
+                        <svg class="icon icon-xs icon-white" aria-hidden="true" style="width:14px;height:14px;fill:#fff;vertical-align:-2px"><use href="/static/vendor/bootstrap-italia/svg/sprites.svg#it-external-link"></use></svg>
+                    </a>
+                </div>
+            </div>
+        </div>
+        <div class="it-header-center-wrapper">
+            <div class="header-container">
+                <div class="it-header-center-content-wrapper">
+                    <a class="it-brand-wrapper" href="/" aria-label="ImparaDeputato, pagina iniziale">
+                        <svg class="icon icon-xl" aria-hidden="true"><use href="/static/vendor/bootstrap-italia/svg/sprites.svg#it-pa"></use></svg>
+                        <div>
+                            <p class="it-brand-title">ImparaDeputato</p>
+                            <p class="it-brand-tagline">Allenamento sui deputati della XIX Legislatura</p>
+                        </div>
+                    </a>
+                    <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Cambia tema chiaro/scuro" title="Cambia tema">🌙</button>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <main class="container" id="main-content">
 
         <div id="setup-screen">
             <h1>Allenamento Deputati</h1>
@@ -394,12 +422,14 @@
         </div>
 
         <footer class="site-footer">
-            <p>
-                Made with ❤️ by <a href="https://github.com/Roberto2213" target="_blank" rel="noopener noreferrer">Roberto Bastevole</a> Data from <a href="https://data.camera.it" target="_blank" rel="noopener noreferrer">data.camera.it</a>.
-            </p>
-            <p>Rilasciato sotto licenza CC-BY-SA-4.0 license.</p>
+            <div class="footer-inner">
+                <p class="footer-title">ImparaDeputato</p>
+                <p>Strumento di studio per riconoscere i deputati, i gruppi parlamentari e i seggi della XIX Legislatura.</p>
+                <p class="footer-note">Progetto indipendente, non affiliato né approvato dalla Camera dei deputati. Dati: <a href="https://dati.camera.it/" target="_blank" rel="noopener noreferrer">dati.camera.it</a> (Dati Camera, licenza CC BY-SA). Interfaccia basata su <a href="https://italia.github.io/bootstrap-italia/" target="_blank" rel="noopener noreferrer">Bootstrap Italia</a>.</p>
+                <p class="footer-note">Realizzato da <a href="https://github.com/Roberto2213" target="_blank" rel="noopener noreferrer">Roberto Bastevole</a> · Codice rilasciato con licenza CC-BY-SA-4.0.</p>
+            </div>
         </footer>
-    </div>
+    </main>
 
     <!-- MODALE DETTAGLIO DEPUTATO (Con Editor GodMode Integrato) -->
     <div id="modal-overlay" class="hidden">

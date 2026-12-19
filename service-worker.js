@@ -1,12 +1,18 @@
 // Incrementa la versione a ogni modifica di questo file: le vecchie cache dell'app vengono eliminate.
 // La cache delle foto NON dipende dalla versione, così le foto scaricate per l'offline restano.
-const APP_CACHE = 'impara-deputato-app-v5';
+const APP_CACHE = 'impara-deputato-app-v6';
 const PHOTO_CACHE = 'impara-deputato-photos';
 
 const APP_SHELL = [
   '/',
   '/emiciclo',
+  '/static/vendor/bootstrap-italia/css/bootstrap-italia.min.css',
   '/static/training_styles.css',
+  '/static/institutional.css',
+  '/static/vendor/bootstrap-italia/svg/sprites.svg',
+  '/static/vendor/bootstrap-italia/fonts/Titillium_Web/titillium-web-v10-latin-ext_latin-regular.woff2',
+  '/static/vendor/bootstrap-italia/fonts/Titillium_Web/titillium-web-v10-latin-ext_latin-600.woff2',
+  '/static/vendor/bootstrap-italia/fonts/Titillium_Web/titillium-web-v10-latin-ext_latin-700.woff2',
   '/static/training_logic.js',
   '/static/manifest.json',
   '/static/seggi.json',
