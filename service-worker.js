@@ -90,7 +90,7 @@ async function cacheFirst(request, cacheName) {
     response = await fetch(request);
   }
   // Le foto della Camera arrivano come risposte "opache" (cross-origin senza CORS): vanno salvate comunque.
-  if (response.ok || response.type === 'opaque') cache.put(request.url, response.clone());
+  if (response.status === 200 || response.type === 'opaque') cache.put(request.url, response.clone()).catch(() => {});
   return response;
 }
 
