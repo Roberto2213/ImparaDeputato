@@ -56,7 +56,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Admin & Cache elements
     const uploadDataForm = document.getElementById('upload-data-form');
-    const copySparqlBtn = document.getElementById('copy-sparql-btn');
     const adminPanel = document.getElementById('admin-panel');
 
     // Game elements (Classic)
@@ -223,6 +222,19 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         return dp[b.length];
     }
+
+    // Foto non caricabile (offline, 404): segnaposto invece dell'icona di immagine rotta
+    const PHOTO_PLACEHOLDER = 'data:image/svg+xml;utf8,' + encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 128"><rect width="96" height="128" fill="#cbd5e1"/>' +
+        '<circle cx="48" cy="48" r="20" fill="#94a3b8"/><path d="M12 128c0-26 16-40 36-40s36 14 36 40z" fill="#94a3b8"/></svg>'
+    );
+    document.addEventListener('error', (e) => {
+        const img = e.target;
+        if (img instanceof HTMLImageElement && img.src && !img.src.startsWith('data:') && img.src !== 'about:blank'
+            && img.src !== window.location.href) {
+            img.src = PHOTO_PLACEHOLDER;
+        }
+    }, true);
 
     // State variables
     let allDeputies = [];
@@ -867,9 +879,13 @@ document.addEventListener('DOMContentLoaded', () => {
         // Confronto sul COGNOME (senza accenti, spazi, apostrofi) con tolleranza di 1 errore di battitura
         const compact = (str) => normalizeText(str).replace(/[^a-z0-9]/g, '');
         const guess = compact(guessName);
-        const surname = compact(extractCognomeNome(correctDeputy).cognome);
-        const isNameCorrect = guess.length > 0 && (
-            guess === surname || (surname.length >= 5 && levenshtein(guess, surname) <= 1)
+        const rawSurname = extractCognomeNome(correctDeputy).cognome;
+        // "De Luca" si accetta anche come "Luca"; "Di Biase" anche come "Biase"
+        const particles = new Set(['de', 'di', 'del', 'della', 'dei', 'degli', 'da', 'la', 'lo', 'le', 'd', 'dal', 'dalla']);
+        const words = normalizeText(rawSurname).split(/[^a-z0-9]+/).filter(Boolean);
+        const accepted = new Set([compact(rawSurname), words.filter(w => !particles.has(w)).join('')].filter(Boolean));
+        const isNameCorrect = guess.length > 0 && [...accepted].some(sn =>
+            guess === sn || (sn.length >= 5 && levenshtein(guess, sn) <= 1)
         );
         const isGroupCorrect = guessGroup === correctGroup;
         const fullAnswer = `${correctDeputy.name} (${correctDeputy.group})`;
@@ -935,7 +951,12 @@ document.addEventListener('DOMContentLoaded', () => {
     function handleSeatAnswer() {
         const guessSeat = seatInput.value.trim();
         const correctSeat = String(correctDeputy.seat);
-        const isCorrect = (guessSeat === correctSeat);
+        if (!guessSeat) {
+            seatFeedbackText.textContent = 'Inserisci un numero di seggio.';
+            seatFeedbackText.className = 'feedback-text incorrect';
+            return;
+        }
+        const isCorrect = (parseInt(guessSeat, 10) === parseInt(correctSeat, 10));
 
         sessionResults.push({ deputy: correctDeputy, correct: isCorrect });
         submitSeatAnswerBtn.disabled = true;
@@ -1167,6 +1188,12 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function endSession() {
+        if (nextQuestionTimeout) clearTimeout(nextQuestionTimeout);
+        awaitingSeatClick = false;
+        if (currentGameMode === 'click-seat') {
+            quizEmicicloIframe.src = 'about:blank';
+            iframeReady = false;
+        }
         gameScreen.classList.add('hidden');
         manualGameScreen.classList.add('hidden');
         seatGameScreen.classList.add('hidden');
@@ -1242,7 +1269,13 @@ document.addEventListener('DOMContentLoaded', () => {
             const fetchImage = async (deputy) => {
                 try {
                     if (!(await photoCache.match(deputy.photo_url))) {
-                        const response = await fetch(deputy.photo_url, { mode: 'no-cors', cache: 'reload' });
+                        // CORS prima (risposta con dimensione reale); se il server non lo consente, no-cors
+                        let response;
+                        try {
+                            response = await fetch(deputy.photo_url, { mode: 'cors' });
+                        } catch {
+                            response = await fetch(deputy.photo_url, { mode: 'no-cors' });
+                        }
                         if (response.type !== 'opaque' && !response.ok) throw new Error(`HTTP ${response.status}`);
                         await photoCache.put(deputy.photo_url, response);
                     }
@@ -1359,19 +1392,19 @@ document.addEventListener('DOMContentLoaded', () => {
     viewEmicicloBtn.addEventListener('click', showEmicicloMap);
     emicicloViewCloseBtn.addEventListener('click', hideEmicicloMap);
 
-    if (copySparqlBtn) {
-        copySparqlBtn.addEventListener('click', async () => {
-            const queryText = document.getElementById('sparql-query').value;
+    document.querySelectorAll('[data-copy-target]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            const queryText = document.getElementById(btn.dataset.copyTarget).value;
             try {
                 await navigator.clipboard.writeText(queryText.trim());
-                const originalText = copySparqlBtn.textContent;
-                copySparqlBtn.textContent = 'Copiata!';
-                setTimeout(() => { copySparqlBtn.textContent = originalText; }, 2000);
+                const originalText = btn.textContent;
+                btn.textContent = 'Copiata!';
+                setTimeout(() => { btn.textContent = originalText; }, 2000);
             } catch (err) {
-                alert('Impossibile copiare automaticamente.');
+                alert('Impossibile copiare automaticamente: seleziona il testo e copialo a mano.');
             }
         });
-    }
+    });
 
     if (uploadDataForm) {
         uploadDataForm.addEventListener('submit', async (e) => {

@@ -5,11 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Modalità Allenamento</title>
     <link rel="manifest" href="/static/manifest.json">
-    <meta name="theme-color" content="#6366f1">
+    <meta name="theme-color" content="#003366">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/static/training_styles.css">
+    <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Deputati">
@@ -341,7 +342,13 @@
                     <li><strong>Anagrafica Deputati (JSON via SPARQL):</strong> Vai sull'<a href="http://dati.camera.it/sparql" target="_blank" rel="noopener noreferrer">Endpoint SPARQL della Camera</a>. Copia e incolla la seguente query, esegui la ricerca e salva il risultato in formato JSON:
                         <div style="position: relative; margin: 10px 0;">
 <textarea id="sparql-query" readonly aria-label="Query SPARQL per dati Camera" style="width: 100%; height: 250px; font-family: monospace; font-size:12px; padding: 10px; resize: vertical; background: #1e1e1e; color: #d4d4d4; border: 1px solid #ccc; border-radius: 4px;">{{ sparql_query }}</textarea>
-                            <button type="button" id="copy-sparql-btn" style="position: absolute; top: 10px; right: 25px; padding: 6px 12px; cursor: pointer; border: none; border-radius: 4px; background: #0055A5; color: white; font-weight: bold;">Copia Query</button>
+                            <button type="button" id="copy-sparql-btn" data-copy-target="sparql-query" style="position: absolute; top: 10px; right: 25px; padding: 6px 12px; cursor: pointer; border: none; border-radius: 4px; background: #0055A5; color: white; font-weight: bold;">Copia Query</button>
+                        </div>
+                    </li>
+                    <li><strong>Commissioni (facoltativo, query separata più pesante):</strong> stessa procedura con questa query. Se salti questo passaggio restano le commissioni attuali:
+                        <div style="position: relative; margin: 10px 0;">
+<textarea id="sparql-query-committees" readonly aria-label="Query SPARQL per le commissioni" style="width: 100%; height: 170px; font-family: monospace; font-size:12px; padding: 10px; resize: vertical; background: #1e1e1e; color: #d4d4d4; border: 1px solid #ccc; border-radius: 4px;">{{ sparql_query_committees }}</textarea>
+                            <button type="button" data-copy-target="sparql-query-committees" style="position: absolute; top: 10px; right: 25px; padding: 6px 12px; cursor: pointer; border: none; border-radius: 4px; background: #0055A5; color: white; font-weight: bold;">Copia Query</button>
                         </div>
                     </li>
                     <li><strong>Dati Emiciclo (opzionale):</strong> Vai su <a href="https://www.camera.it/deputati/" target="_blank" rel="noopener noreferrer">camera.it/deputati</a> e salva la pagina (Ctrl+S → "Pagina web completa"). Se non lo carichi, i seggi attuali vengono mantenuti.</li>
@@ -361,7 +368,11 @@
                     <input type="file" id="open-data-file" name="open_data" accept=".json,.csv" required style="width: 100%; padding: 8px; border: 1px dashed var(--primary-color, #6366f1); border-radius: 4px; background: transparent; color: inherit;">
                 </div>
                 <div class="form-group" style="margin-bottom: 0;">
-                    <label for="emiciclo-file">2. File Emiciclo (HTML/SVG/JSON, opzionale):</label>
+                    <label for="committees-file">2. File Commissioni (JSON/CSV, opzionale):</label>
+                    <input type="file" id="committees-file" name="committees_data" accept=".json,.csv" style="width: 100%; padding: 8px; border: 1px dashed var(--primary-color, #6366f1); border-radius: 4px; background: transparent; color: inherit;">
+                </div>
+                <div class="form-group" style="margin-bottom: 0;">
+                    <label for="emiciclo-file">3. File Emiciclo (HTML/SVG/JSON, opzionale):</label>
                     <input type="file" id="emiciclo-file" name="emiciclo_data" accept=".html,.htm,.json,.svg" style="width: 100%; padding: 8px; border: 1px dashed var(--primary-color, #6366f1); border-radius: 4px; background: transparent; color: inherit;">
                 </div>
                 <button type="submit" id="submit-upload" class="btn-primary" style="margin-top: 10px;">Genera e Aggiorna Cache</button>
@@ -370,7 +381,7 @@
         </div>
 
         <div style="text-align: center; margin-top: 20px;">
-            <button id="btn-download-offline" class="btn-start" style="font-size: 16px; padding: 10px;">
+            <button id="btn-download-offline" class="btn-secondary" style="font-size: 16px; padding: 10px;">
                 📥 Scarica foto per Offline
             </button>
             <button id="btn-force-update" class="btn-secondary" style="font-size: 16px; padding: 10px; margin-left: 10px;">

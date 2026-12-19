@@ -1,6 +1,6 @@
 // Incrementa la versione a ogni modifica di questo file: le vecchie cache dell'app vengono eliminate.
 // La cache delle foto NON dipende dalla versione, così le foto scaricate per l'offline restano.
-const APP_CACHE = 'impara-deputato-app-v3';
+const APP_CACHE = 'impara-deputato-app-v4';
 const PHOTO_CACHE = 'impara-deputato-photos';
 
 const APP_SHELL = [
@@ -80,7 +80,14 @@ async function cacheFirst(request, cacheName) {
   const cache = await caches.open(cacheName);
   const cached = await cache.match(request.url);
   if (cached) return cached;
-  const response = await fetch(request);
+  // Prima in modalità CORS: le risposte "opache" vengono contate dal browser con ~7 MB l'una
+  // e con 400 foto saturano la quota. Se il server non invia gli header CORS si ripiega sulla richiesta originale.
+  let response;
+  try {
+    response = await fetch(request.url, { mode: 'cors' });
+  } catch (e) {
+    response = await fetch(request);
+  }
   // Le foto della Camera arrivano come risposte "opache" (cross-origin senza CORS): vanno salvate comunque.
   if (response.ok || response.type === 'opaque') cache.put(request.url, response.clone());
   return response;
@@ -100,6 +107,8 @@ self.addEventListener('fetch', event => {
     return;
   }
   if (url.origin !== self.location.origin) return;
+  // Stato di login e operazioni GodMode non vanno mai servite dalla cache
+  if (url.pathname.startsWith('/api/godmode')) return;
 
   // File dell'app e dati (modificabili da GodMode): sempre dalla rete se online,
   // così ogni aggiornamento è visibile subito; la cache serve solo offline.

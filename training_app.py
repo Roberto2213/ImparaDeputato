@@ -9,7 +9,7 @@ import tempfile
 import threading
 import time
 from collections import defaultdict, deque
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import wraps
 from typing import Any, Optional
 
@@ -31,6 +31,7 @@ ND = bdc.ND
 app = Flask(__name__, template_folder=os.path.join(BASE_DIR, "templates"), static_folder=STATIC_DIR)
 app.config.update(
     MAX_CONTENT_LENGTH=15 * 1024 * 1024,
+    PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=os.environ.get("SESSION_COOKIE_SECURE", "0") == "1",
@@ -213,7 +214,9 @@ def _ext(filename: str) -> str:
 # --------------------------------------------------------------------------
 @app.route("/")
 def index():
-    return render_template("training.html", sparql_query=bdc.SPARQL_QUERY)
+    return render_template(
+        "training.html", sparql_query=bdc.SPARQL_QUERY, sparql_query_committees=bdc.SPARQL_QUERY_COMMITTEES
+    )
 
 
 @app.route("/emiciclo")
@@ -395,10 +398,14 @@ def godmode_update_deputy():
 def update_cache():
     open_data_file = request.files.get("open_data")
     emiciclo_file = request.files.get("emiciclo_data")
+    committees_file = request.files.get("committees_data")
     if not open_data_file or not open_data_file.filename:
         return jsonify({"error": "Seleziona il file Open Data (JSON/CSV della query SPARQL)."}), 400
     if _ext(open_data_file.filename) not in ALLOWED_OPEN_DATA_EXT:
         return jsonify({"error": "Il file Open Data deve essere .json o .csv."}), 415
+    has_committees = bool(committees_file and committees_file.filename)
+    if has_committees and _ext(committees_file.filename) not in ALLOWED_OPEN_DATA_EXT:
+        return jsonify({"error": "Il file Commissioni deve essere .json o .csv."}), 415
     has_emiciclo = bool(emiciclo_file and emiciclo_file.filename)
     if has_emiciclo and _ext(emiciclo_file.filename) not in ALLOWED_EMICICLO_EXT:
         return jsonify({"error": "Il file Emiciclo deve essere .html, .htm, .svg o .json."}), 415
@@ -407,13 +414,20 @@ def update_cache():
         od_path = os.path.join(tmp, "open_data")
         open_data_file.save(od_path)
         em_text = None
+        committees_text = None
+        if has_committees:
+            c_path = os.path.join(tmp, "committees")
+            committees_file.save(c_path)
+            committees_text = bdc.read_text_file(c_path)
         if has_emiciclo:
             em_path = os.path.join(tmp, "emiciclo")
             emiciclo_file.save(em_path)
             em_text = bdc.read_text_file(em_path)
         try:
             with store.lock:
-                summary = bdc.update_from_texts(bdc.read_text_file(od_path), em_text, CACHE_FILE, SEGGI_FILE)
+                summary = bdc.update_from_texts(
+                    bdc.read_text_file(od_path), em_text, CACHE_FILE, SEGGI_FILE, committees_text
+                )
         except bdc.DataFormatError as e:
             return jsonify({"error": str(e)}), 422
         except Exception:
@@ -431,6 +445,8 @@ def _summary_message(summary: dict) -> str:
         if len(summary["senza_seggio"]) > 10:
             msg += f" e altri {len(summary['senza_seggio']) - 10}"
         msg += "."
+    if summary.get("commissioni_mantenute"):
+        msg += " Commissioni non presenti nei nuovi dati: mantenute quelle precedenti."
     if summary.get("avviso"):
         msg += " " + summary["avviso"]
     return msg
